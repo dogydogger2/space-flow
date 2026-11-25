@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Space Flow</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Space Flow">
+<meta name="theme-color" content="#0B0E24">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+
+<style>
+  html, body { margin: 0; height: 100%; background: #0B0E24; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  body { display: flex; align-items: center; justify-content: center; font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Space-themed color puzzle game"></canvas>
+<script>
+// Pixel Flow-style core rules. Pure logic, no rendering: runs in browser and in Node (for bot tests).
+(function (root) {
+  const COLORS = {
+    r: '#FF4D6D', b: '#3D8BFF', y: '#FFD23F', g: '#3DDC84', p: '#9B5DE5',
+    o: '#FF8A3D', k: '#3A3F66', w: '#EEF3FF', n: '#A0673A', c: '#2EE6E6', m: '#FF5DC8'
+  };
+  const COLOR_NAMES = { r: 'red', b: 'blue', y: 'yellow', g: 'green', p: 'purple', o: 'orange', k: 'dark', w: 'white', n: 'brown', c: 'cyan', m: 'pink' };
+
+  // Space-themed pixel art (original designs). '.' = empty
+  // Level format (shared by web + Godot): name, art[], cap = belt capacity (min 4), slots = parking slots (min 4),
+  // minChunk/maxChunk = ammo per piece, hardness 0-1 = how much the queue feeds buried colors first,
+  // lanes = number of queues (default 3), seed = which deal, queue (optional) = hand-made lanes [[['g',5],...],...].
+  const LEVELS = [
+    { name: 'Moon', seed: 11, minChunk: 8, maxChunk: 16, cap: 5, slots: 5, art: [
+      '...yyyy...', '..yyyyyy..', '.yyoyyyyy.', '.yyyyyoyy.', '.yyyyyyyy.',
+      '.yoyyyyyy.', '.yyyyyoyy.', '..yyyyyy..', '...yyyy...'] },
+    { name: 'Rocket', seed: 23, minChunk: 5, maxChunk: 12, cap: 5, slots: 5, art: [
+      '....rr....', '...rwwr...', '...wwww...', '..wwccww..', '..wwccww..', '..wwwwww..',
+      '..wwwwww..', '..wwwwww..', '.rwwwwwwr.', 'rrwwwwwwrr', 'rr.oyyo.rr', '...oyyo...', '....oo....'] },
+    { name: 'Ringed planet', seed: 37, minChunk: 2, maxChunk: 5, cap: 4, slots: 4, hardness: 0.85, art: [
+      '.....pppp.....', '...pppppppp...', '..ppmmppppmmp.', '.pppppppmmmpp.', 'yyyppppppppyyy',
+      'yyyyyyyyyyyyyy', '.yyyyyyyyyyyy.', '.ppmmmpppppmp.', '..pppppmmpp...', '...pppppppp...', '.....pppp.....'] },
+    { name: 'Saucer', seed: 41, minChunk: 2, maxChunk: 5, cap: 4, slots: 4, hardness: 0.85, art: [
+      '......cccc......', '.....cwwccc.....', '....cccccccc....', '..pppppppppppp..', '.pmmpmmpmmpmmpp.',
+      'pppppppppppppppp', '.pppppppppppppp.', '...oo..oo..oo...', '..yyy.yyyy.yyy..', '.yyyy.yyyy.yyyy.'] },
+    // Level 5: Asaf's edit (26 Nov): pink, smiling; his knobs (ammo 2-6, hardness 0.7), deal picked by auto-tune for ~50% random win
+    { name: 'Alien', seed: 1917, minChunk: 2, maxChunk: 6, cap: 4, slots: 4, hardness: 0.7, art: [
+      '...mmmmmm...', '..mmmmmmmm..', '.mmmmmmmmmm.', '.mkkmmmmkkm.', 'mkkkkmmkkkkm', 'mkwkkmmkwkkm',
+      'mkkkkmmkkkkm', '.mmmmmmmmmm.', '..mkmmmmkm..', '...mkkkkm...', '....mmmm....', '.....mm.....'] }
+  ];
+
+  // spacing = min gap between pieces on the belt; launchDelay = hop time from queue to dock
+  const CFG = { margin: 1, speed: 8, slots: 5, minSlots: 4, minCap: 4, lanes: 3, spacing: 1.2, maxStep: 0.25, launchDelay: 0.3 };
+  const LIMITS = { cap: [4, 8], slots: [4, 7], lanes: [2, 4], minChunk: [1, 20], maxChunk: [1, 30], hardness: [0, 1], W: [4, 20], H: [4, 20] };
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Level generator: split each color's cube count into shooters, shuffle.
+  function generateShooters(counts, rng, minC, maxC) {
+    const list = [];
+    if (maxC < minC) maxC = minC;
+    for (const color of Object.keys(counts).sort()) {
+      let left = counts[color];
+      while (left > 0) {
+        let s = minC + Math.floor(rng() * (maxC - minC + 1));
+        if (s > left || left - s < minC) s = left;
+        list.push({ color, ammo: s });
+        left -= s;
+      }
+    }
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  // Peel depth: how many "layers" must be cleared before each cube is reachable from outside.
+  function peelDepth(grid) {
+    const H = grid.length, W = grid[0].length, g = { W, H, grid: grid.map(r => r.slice()) }, depth = {};
+    for (let layer = 0; layer < 99; layer++) {
+      const hits = [];
+      for (let c = 0; c < W; c++) { const a = firstCube(g, 'top', c), b = firstCube(g, 'bottom', c); a && hits.push(a); b && hits.push(b); }
+      for (let r = 0; r < H; r++) { const a = firstCube(g, 'left', r), b = firstCube(g, 'right', r); a && hits.push(a); b && hits.push(b); }
+      if (!hits.length) break;
+      for (const h of hits) if (g.grid[h.r][h.c]) { const col = g.grid[h.r][h.c]; (depth[col] = depth[col] || []).push(layer); g.grid[h.r][h.c] = null; }
+    }
+    const avg = {}; for (const k in depth) avg[k] = depth[k].reduce((a, b) => a + b, 0) / depth[k].length;
+    return avg;
+  }
+
+  // Queue order knob. hardness 0 = pure shuffle; 1 = colors buried deepest in the picture come out first.
+  function orderShooters(list, grid, hardness, rng) {
+    if (!hardness) return list;
+    const d = peelDepth(grid), max = Math.max(1, ...Object.values(d));
+    return list.map(s => ({ s, k: hardness * d[s.color] / max + (1 - hardness) * rng() }))
+      .sort((a, b) => b.k - a.k).map(x => x.s);
+  }
+
+  // Apply floors/ceilings so every level (built-in, edited, imported) respects the design rules.
+  function normalize(L) {
+    const n = Object.assign({ name: 'Custom', seed: 1, minChunk: 3, maxChunk: 8, cap: 4, slots: 4, lanes: CFG.lanes, hardness: 0 }, L);
+    const clamp = (k, v) => Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], v));
+    n.cap = clamp('cap', n.cap); n.slots = clamp('slots', n.slots); n.lanes = clamp('lanes', n.lanes);
+    n.minChunk = clamp('minChunk', n.minChunk); n.maxChunk = Math.max(n.minChunk, clamp('maxChunk', n.maxChunk));
+    n.hardness = clamp('hardness', +n.hardness || 0);
+    return n;
+  }
+
+  function parseArt(art) {
+    const H = art.length, W = art[0].length, grid = [], counts = {};
+    let remaining = 0;
+    for (let r = 0; r < H; r++) {
+      grid.push([]);
+      for (let c = 0; c < W; c++) {
+        const ch = art[r][c] || '.';
+        const v = ch === '.' || !COLORS[ch] ? null : ch;
+        grid[r].push(v);
+        if (v) { counts[v] = (counts[v] || 0) + 1; remaining++; }
+      }
+    }
+    return { W, H, grid, counts, remaining };
+  }
+
+  // The deal: which pieces wait in which lane. Hand-made queue wins if it matches the picture's cube counts.
+  function buildQueue(L, seedOverride) {
+    const { grid, counts } = parseArt(L.art);
+    if (L.queue && queueMatches(L.queue, counts)) return L.queue.map(lane => lane.map(([color, ammo]) => ({ color, ammo })));
+    const rng = mulberry32(seedOverride != null ? seedOverride : L.seed);
+    const shooters = orderShooters(generateShooters(counts, rng, L.minChunk, L.maxChunk), grid, L.hardness || 0, rng);
+    const lanes = Array.from({ length: L.lanes || CFG.lanes }, () => []);
+    shooters.forEach((s, i) => lanes[i % lanes.length].push(s));
+    return lanes;
+  }
+  function queueMatches(queue, counts) {
+    const sum = {};
+    for (const lane of queue) for (const [c, a] of lane) sum[c] = (sum[c] || 0) + a;
+    const keys = new Set([...Object.keys(sum), ...Object.keys(counts)]);
+    for (const k of keys) if ((sum[k] || 0) !== (counts[k] || 0)) return false;
+    return true;
+  }
+
+  function createGame(levelOrIndex, seedOverride) {
+    const L = normalize(typeof levelOrIndex === 'number' ? LEVELS[levelOrIndex] : levelOrIndex);
+    const { W, H, grid, counts, remaining } = parseArt(L.art);
+    let id = 0;
+    const lanes = buildQueue(L, seedOverride).map(lane => lane.map(s => ({ id: ++id, color: s.color, ammo: s.ammo })));
+    const m = CFG.margin;
+    const segs = [W + 2 * m, H + 2 * m, W + 2 * m, H + 2 * m];
+    return {
+      level: typeof levelOrIndex === 'number' ? levelOrIndex : -1, name: L.name, W, H, grid, counts, remaining, total: remaining,
+      lanes, slots: Array(L.slots).fill(null), belt: [], cap: L.cap,
+      status: remaining ? 'playing' : 'won', time: 0, taps: 0, shots: 0, pushes: 0, parks: 0, events: [],
+      segs, lapLen: segs.reduce((a, b) => a + b, 0)
+    };
+  }
+
+  // Position on the conveyor loop -> board-space coords + which line of cubes it faces.
+  function beltPos(g, s) {
+    const m = CFG.margin, L = -m, R = g.W + m, T = -m, B = g.H + m;
+    const [a, b, c] = g.segs;
+    if (s < a) { const x = L + s; return { x, y: B, side: 'bottom', idx: Math.floor(x) }; }
+    s -= a;
+    if (s < b) { const y = B - s; return { x: R, y, side: 'right', idx: Math.floor(y) }; }
+    s -= b;
+    if (s < c) { const x = R - s; return { x, y: T, side: 'top', idx: Math.floor(x) }; }
+    s -= c;
+    const y = T + s; return { x: L, y, side: 'left', idx: Math.floor(y) };
+  }
+
+  // First cube visible from a side along a row/column.
+  function firstCube(g, side, idx) {
+    const { W, H, grid } = g;
+    if (side === 'bottom' || side === 'top') {
+      if (idx < 0 || idx >= W) return null;
+      if (side === 'bottom') { for (let r = H - 1; r >= 0; r--) if (grid[r][idx]) return { r, c: idx }; }
+      else { for (let r = 0; r < H; r++) if (grid[r][idx]) return { r, c: idx }; }
+    } else {
+      if (idx < 0 || idx >= H) return null;
+      if (side === 'right') { for (let c = W - 1; c >= 0; c--) if (grid[idx][c]) return { r: idx, c }; }
+      else { for (let c = 0; c < W; c++) if (grid[idx][c]) return { r: idx, c }; }
+    }
+    return null;
+  }
+
+  function exposedColors(g) {
+    const set = new Set();
+    for (const side of ['bottom', 'top']) for (let i = 0; i < g.W; i++) { const f = firstCube(g, side, i); if (f) set.add(g.grid[f.r][f.c]); }
+    for (const side of ['left', 'right']) for (let i = 0; i < g.H; i++) { const f = firstCube(g, side, i); if (f) set.add(g.grid[f.r][f.c]); }
+    return set;
+  }
+
+  const dockBlocked = g => g.belt.some(sh => sh.s < CFG.spacing);
+  function canLaunch(g) {
+    if (g.status !== 'playing' || g.belt.length >= g.cap) return false;
+    return !dockBlocked(g);
+  }
+  // Can launch if we're allowed to push the piece blocking the dock.
+  const canLaunchWithPush = g => g.status === 'playing' && g.belt.length < g.cap;
+
+  function launch(g, shooter) {
+    g.belt.push({ id: shooter.id, color: shooter.color, ammo: shooter.ammo, s: 0, lastKey: null, delay: CFG.launchDelay });
+    g.taps++;
+    g.events.push({ type: 'launch', id: shooter.id });
+  }
+
+  // Move one piece forward along the belt, firing on the way. Returns true if it left the belt.
+  function advance(g, sh, dist) {
+    let left = dist;
+    while (left > 0) {
+      const d = Math.min(left, CFG.maxStep);
+      sh.s += d; left -= d;
+      if (sh.s >= g.lapLen) {
+        const slot = g.slots.indexOf(null);
+        if (slot === -1) { g.status = 'lost'; g.events.push({ type: 'lost', color: sh.color, ammo: sh.ammo }); }
+        else { g.slots[slot] = { id: sh.id, color: sh.color, ammo: sh.ammo }; g.parks++; g.events.push({ type: 'toSlot', id: sh.id, slot, color: sh.color, ammo: sh.ammo }); }
+        return true;
+      }
+      tryFire(g, sh);
+      if (sh.ammo <= 0) { g.events.push({ type: 'empty', id: sh.id }); return true; }
+    }
+    return false;
+  }
+
+  // Tap while the dock is busy: shove the blocking piece(s) forward so the new one fits.
+  // Pieces still fire at everything they pass, so pushing never skips shots.
+  function clearDock(g) {
+    const order = g.belt.slice().sort((a, b) => a.s - b.s), gone = new Set();
+    let need = CFG.spacing;
+    for (const sh of order) {
+      if (sh.s >= need) break;
+      sh.delay = 0;
+      g.events.push({ type: 'push', id: sh.id });
+      if (advance(g, sh, need - sh.s)) gone.add(sh); else need = sh.s + CFG.spacing;
+      if (g.status !== 'playing') break;
+    }
+    if (gone.size) g.belt = g.belt.filter(sh => !gone.has(sh));
+    g.pushes++;
+    if (g.remaining === 0 && g.status === 'playing') { g.status = 'won'; g.events.push({ type: 'won' }); }
+  }
+
+  function prepLaunch(g, push) {
+    if (canLaunch(g)) return true;
+    if (!push || !canLaunchWithPush(g)) return false;
+    clearDock(g);
+    return canLaunch(g);
+  }
+
+  function launchFromLane(g, i, push = true) {
+    if (!g.lanes[i] || !g.lanes[i].length || !prepLaunch(g, push)) return false;
+    launch(g, g.lanes[i].shift()); return true;
+  }
+
+  function launchFromSlot(g, i, push = true) {
+    if (!g.slots[i] || !prepLaunch(g, push)) return false;
+    launch(g, g.slots[i]); g.slots[i] = null; return true;
+  }
+
+  function tryFire(g, sh) {
+    const p = beltPos(g, sh.s);
+    const key = p.side + p.idx;
+    if (key === sh.lastKey) return;
+    sh.lastKey = key;
+    const hit = firstCube(g, p.side, p.idx);
+    if (!hit || g.grid[hit.r][hit.c] !== sh.color) return;
+    g.grid[hit.r][hit.c] = null;
+    g.remaining--; sh.ammo--; g.shots++;
+    g.events.push({ type: 'hit', id: sh.id, r: hit.r, c: hit.c, color: sh.color, x: p.x, y: p.y });
+  }
+
+  function step(g, dt) {
+    if (g.status !== 'playing') return;
+    g.time += dt;
+    const keep = [];
+    for (const sh of g.belt) {
+      if (sh.delay > 0) { sh.delay -= dt; keep.push(sh); continue; }
+      if (g.status !== 'playing' || !advance(g, sh, CFG.speed * dt)) keep.push(sh);
+    }
+    g.belt = keep;
+    if (g.remaining === 0 && g.status === 'playing') { g.status = 'won'; g.events.push({ type: 'won' }); }
+  }
+
+  // ---------- bots: automatic playtesters (shared by bot_test.js and the in-game editor) ----------
+  const bots = {
+    // "sensible player": launches pieces whose color is reachable now, relaunches parked pieces when useful
+    greedy(g) {
+      const ex = exposedColors(g), onBelt = new Set(g.belt.map(s => s.color));
+      for (let i = 0; i < g.slots.length; i++) { const s = g.slots[i]; if (s && ex.has(s.color) && !onBelt.has(s.color)) return launchFromSlot(g, i, false); }
+      for (let i = 0; i < g.lanes.length; i++) { const s = g.lanes[i][0]; if (s && ex.has(s.color)) return launchFromLane(g, i, false); }
+      const free = g.slots.filter(s => !s).length;
+      if (free >= 2 && g.belt.length === 0) for (let i = 0; i < g.lanes.length; i++) if (g.lanes[i].length) return launchFromLane(g, i, false);
+    },
+    // "random tapper": casual player who taps any available piece, sometimes waits
+    random(g, rng) {
+      const opts = [];
+      g.lanes.forEach((l, i) => l.length && opts.push(['lane', i]));
+      g.slots.forEach((s, i) => s && opts.push(['slot', i]));
+      if (!opts.length || rng() < 0.5) return;
+      const [t, i] = opts[Math.floor(rng() * opts.length)];
+      t === 'lane' ? launchFromLane(g, i, false) : launchFromSlot(g, i, false);
+    }
+  };
+
+  function playBot(level, seed, policy, rng, dt = 1 / 20) {
+    const g = createGame(level, seed);
+    let guard = 0;
+    while (g.status === 'playing' && guard++ < 40000) {
+      if (canLaunch(g)) bots[policy](g, rng);
+      step(g, dt);
+      if (g.time > 600) break;
+    }
+    return g;
+  }
+
+  // Win rates for one level. fixedDeal = only the level's own seed (what players actually get);
+  // otherwise many seeds (how hard these settings are in general).
+  function simulate(level, { n = 60, fixedDeal = false, seedBase = 1000 } = {}) {
+    const L = normalize(level);
+    const out = { n, greedy: 0, random: 0, time: 0, parks: 0 };
+    for (let k = 0; k < n; k++) {
+      const seed = fixedDeal || L.queue ? L.seed : seedBase + k;
+      const a = playBot(L, seed, 'greedy');
+      if (a.status === 'won') { out.greedy++; out.time += a.time; }
+      const b = playBot(L, seed, 'random', mulberry32(seedBase * 7 + k * 13 + 1));
+      if (b.status === 'won') out.random++;
+      out.parks += b.parks;
+    }
+    out.avgTime = out.greedy ? out.time / out.greedy : 0;
+    out.greedy /= n; out.random /= n; out.parks /= n;
+    return out;
+  }
+  function difficultyLabel(randomWin, greedyWin) {
+    if (greedyWin < 0.8) return 'Unfair';
+    if (randomWin >= 0.9) return 'Easy';
+    if (randomWin >= 0.7) return 'Medium';
+    if (randomWin >= 0.45) return 'Hard';
+    return 'Very hard';
+  }
+
+  // Auto-tuner: search knob settings so the random tapper wins ~target, with a fairness floor
+  // (sensible player >= 85%), then pick the deal (seed) closest to target. Generator so a UI can show progress.
+  const TUNE_KNOBS = [['hardness', 0.1], ['minChunk', 1], ['maxChunk', 1], ['cap', 1], ['slots', 1], ['lanes', 1]];
+  function* tune(level, target, locks = {}, { n = 40, maxEvals = 90, rng = Math.random } = {}) {
+    const knobs = TUNE_KNOBS.filter(([k]) => !locks[k]);
+    const score = s => Math.abs(s.random - target) + Math.max(0, 0.85 - s.greedy) * 3;
+    const evalL = lv => simulate(lv, { n, seedBase: 5000 });
+    const base = Object.assign({}, normalize(level)); delete base.queue;
+    let cur = base, curS = evalL(cur), best = score(curS), evals = 1;
+    const tryCand = cand => { evals++; const s = evalL(cand), sc = score(s); return { cand, s, sc }; };
+    while (evals < maxEvals && best > 0.04) {
+      let winner = null;
+      // 1) single-knob steps
+      for (const [k, st] of knobs) for (const dir of [-1, 1]) {
+        const cand = normalize(Object.assign({}, cur, { [k]: +(cur[k] + dir * st).toFixed(2) }));
+        if (cand[k] === cur[k]) continue;
+        const r = tryCand(cand); if (r.sc < best - 0.01 && (!winner || r.sc < winner.sc)) winner = r;
+        yield { evals, maxEvals, best, s: curS, cur };
+      }
+      // 2) stuck: random jumps on 2-3 knobs at once
+      for (let j = 0; !winner && j < 10 && knobs.length; j++) {
+        const cand = Object.assign({}, cur);
+        for (let m = 0; m < 2 + (rng() < 0.5 ? 1 : 0); m++) {
+          const [k, st] = knobs[Math.floor(rng() * knobs.length)];
+          cand[k] = +(cand[k] + (rng() < 0.5 ? -1 : 1) * st * (1 + Math.floor(rng() * 3))).toFixed(2);
+        }
+        const r = tryCand(normalize(cand)); if (r.sc < best - 0.01) winner = r;
+        yield { evals, maxEvals, best, s: curS, cur };
+      }
+      if (!winner) break;
+      cur = winner.cand; curS = winner.s; best = winner.sc;
+    }
+    // deal pick: the exact shuffle players get should also land near target and be winnable
+    let bestSeed = cur.seed, bestD = Infinity;
+    for (let i = 0; i < 20; i++) {
+      const seed = i === 0 ? cur.seed : 1 + Math.floor(rng() * 9999);
+      const d = simulate(Object.assign({}, cur, { seed }), { n: 30, fixedDeal: true });
+      const sc = Math.abs(d.random - target) + (d.greedy < 0.95 ? 1 : 0);
+      if (sc < bestD) { bestD = sc; bestSeed = seed; }
+      yield { evals, maxEvals, best, s: curS, cur, dealPick: i };
+    }
+    cur = Object.assign({}, cur, { seed: bestSeed });
+    return { level: cur, settings: curS, evals };
+  }
+
+  // Level codes: compact text you can paste into chat ("SF1:" + base64 JSON).
+  function encodeLevel(L) {
+    const keep = ['name', 'art', 'cap', 'slots', 'lanes', 'minChunk', 'maxChunk', 'hardness', 'seed', 'queue', 'note'];
+    const o = {}; for (const k of keep) if (L[k] !== undefined && L[k] !== '' && L[k] !== null) o[k] = L[k];
+    const json = JSON.stringify(o);
+    const b64 = typeof btoa !== 'undefined' ? btoa(unescape(encodeURIComponent(json))) : Buffer.from(json, 'utf8').toString('base64');
+    return 'SF1:' + b64;
+  }
+  function decodeLevel(code) {
+    const t = String(code).trim().replace(/^SF1:/, '');
+    const json = typeof atob !== 'undefined' ? decodeURIComponent(escape(atob(t))) : Buffer.from(t, 'base64').toString('utf8');
+    const L = JSON.parse(json);
+    if (!Array.isArray(L.art) || !L.art.length || typeof L.art[0] !== 'string') throw new Error('No picture in code');
+    return normalize(L);
+  }
+
+  const api = { COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
+    canLaunch, canLaunchWithPush, dockBlocked, launchFromLane, launchFromSlot, mulberry32, bots, playBot, simulate, difficultyLabel, tune, encodeLevel, decodeLevel };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PF = api;
+})(typeof window !== 'undefined' ? window : this);
+
+</script>
+<script>
+(() => {
+  const PF = window.PF, COLORS = PF.COLORS, CFG = PF.CFG;
+  const VW = 400, VH = 820, FONT = 'system-ui, -apple-system, sans-serif';
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  let scale = 1, dpr = 1;
+  const store = { get(k, d) { try { const v = localStorage.getItem('sf_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('sf_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const params = new URLSearchParams(location.search);
+  let levelIndex = Math.min(PF.LEVELS.length - 1, Math.max(0, (parseInt(params.get('level')) || store.get('level', 1)) - 1));
+  let coins = store.get('coins', 0), coinShown = coins, muted = store.get('muted', false);
+  let g, L, fx, T = 0, custom = null, paused = false;
+
+  // ---------- colour helpers ----------
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const mix = (h, t, k) => { const a = hex(h), b = t === 'w' ? [255, 255, 255] : [0, 0, 0]; return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',')})`; };
+  const ease = { out: t => 1 - (1 - t) ** 3, back: t => { const c = 1.7; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; }, inOut: t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2 };
+
+  function resize() {
+    dpr = Math.min(3, window.devicePixelRatio || 1);
+    scale = Math.min(window.innerWidth / VW, window.innerHeight / VH);
+    cv.style.width = VW * scale + 'px'; cv.style.height = VH * scale + 'px';
+    cv.width = Math.round(VW * scale * dpr); cv.height = Math.round(VH * scale * dpr);
+    cubeCache = {}; bgCache = null;
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------- sound (synthesised, no files) ----------
+  let ac = null;
+  function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
+  function tone(f0, f1, dur, type = 'sine', vol = .12, delay = 0) {
+    if (muted || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + dur + .02);
+  }
+  const sfx = {
+    launch: () => { tone(220, 880, .22, 'triangle', .1); },
+    push: () => { tone(300, 1200, .1, 'sawtooth', .04); },
+    pew: () => tone(1400 + Math.random() * 300, 380, .07, 'square', .035),
+    pop: n => tone(500 + Math.min(n, 30) * 18, 260, .09, 'sine', .09),
+    slot: () => tone(180, 110, .12, 'triangle', .12),
+    warp: () => tone(900, 1800, .16, 'sine', .06),
+    deny: () => { tone(160, 140, .12, 'square', .05); },
+    win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .22, 'triangle', .12, i * .11)),
+    lose: () => [392, 330, 262].forEach((f, i) => tone(f, f * .97, .25, 'triangle', .1, i * .14))
+  };
+  const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+
+  // ---------- level setup ----------
+  // custom = a level object coming from the editor (test play); null = built-in level i
+  function newGame(i, customL) {
+    levelIndex = i; custom = customL || null;
+    if (!custom) store.set('level', i + 1);
+    g = PF.createGame(custom || i);
+    fx = { shots: [], shards: [], flashes: [], flights: [], rings: [], toasts: [], confetti: [], coinsFly: [],
+           lastPos: {}, recoil: {}, bump: {}, boost: {}, laneOff: g.lanes.map(() => 0), laneShake: {}, hiddenSlot: {}, slotShake: 0,
+           combo: 0, comboT: 0, endT: 0, panelT: -1, shake: 0, reward: 0, rewardShown: 0, boardFlash: 0 };
+    const m = CFG.margin, maxDim = Math.max(g.W, g.H);
+    const cs = Math.floor(320 / (maxDim + 2 * m + 1));
+    const top = 96;
+    L = { cs, bx: VW / 2 - g.W * cs / 2, by: top + (m + .5) * cs + (maxDim - g.H) * cs / 2 };
+    L.trackBottom = top + (maxDim + 2 * m + 1) * cs;
+    L.slotY = L.trackBottom + 64;
+    L.laneY = L.slotY + 88;
+    cubeCache = {};
+    window.game = g;
+  }
+  const toScreen = (x, y) => [L.bx + x * L.cs, L.by + y * L.cs];
+  function slotRect(i) { const n = g.slots.length, w = 54, gap = 10, x0 = VW / 2 - (n * w + (n - 1) * gap) / 2; return { x: x0 + i * (w + gap), y: L.slotY - 27, w, h: 54 }; }
+  const laneX = i => VW / 2 + (i - (g.lanes.length - 1) / 2) * 104;
+  const dockPos = () => toScreen(-CFG.margin, g.H + CFG.margin);
+  const BTN = { sound: { x: 12, y: 16, w: 40, h: 34 }, prev: { x: 60, y: 16, w: 30, h: 34 }, next: { x: 224, y: 16, w: 30, h: 34 }, retry: { x: 262, y: 16, w: 40, h: 34 } };
+  const editBtn = () => ({ x: VW - 100, y: L.slotY - 52, w: 84, h: 24 });
+  function openEditor() { paused = true; window.EDITOR && window.EDITOR.open(custom || PF.LEVELS[levelIndex]); }
+  const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+
+  // ---------- input ----------
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); audio();
+    const b = cv.getBoundingClientRect(), p = { x: (e.clientX - b.left) / scale, y: (e.clientY - b.top) / scale };
+    if (paused) return;
+    if (inRect(p, BTN.sound)) { muted = !muted; store.set('muted', muted); return; }
+    if (fx.panelT >= 0) {
+      const pb = panelButtons();
+      if (g.status === 'won' && inRect(p, pb.main)) return custom ? openEditor() : collectAndNext(1);
+      if (g.status === 'won' && inRect(p, pb.alt)) { toast('Ads arrive in the monetization stage'); return; }
+      if (g.status === 'lost' && inRect(p, { x: VW / 2 - 90, y: pb.main.y, w: 180, h: 50 })) return newGame(levelIndex, custom);
+      return;
+    }
+    if (inRect(p, editBtn())) return openEditor();
+    if (g.status !== 'playing') return;
+    if (inRect(p, BTN.retry)) return newGame(levelIndex, custom);
+    if (inRect(p, BTN.prev)) return newGame((levelIndex + PF.LEVELS.length - 1) % PF.LEVELS.length);
+    if (inRect(p, BTN.next)) return newGame((levelIndex + 1) % PF.LEVELS.length);
+    for (let i = 0; i < g.slots.length; i++) {
+      const s = g.slots[i];
+      if (s && !fx.hiddenSlot[s.id] && inRect(p, slotRect(i))) {
+        const r = slotRect(i), shooter = { ...s };
+        if (PF.launchFromSlot(g, i)) startLaunch(shooter, r.x + r.w / 2, r.y + r.h / 2, 40); else deny('s' + i);
+        return;
+      }
+    }
+    for (let i = 0; i < g.lanes.length; i++) {
+      const dx = p.x - laneX(i), dy = p.y - L.laneY;
+      if (dx * dx + dy * dy < 34 * 34 && g.lanes[i].length) {
+        const shooter = g.lanes[i][0];
+        if (PF.launchFromLane(g, i)) { startLaunch(shooter, laneX(i), L.laneY, 50); fx.laneOff[i] = 52; }
+        else deny('l' + i);
+        return;
+      }
+    }
+  });
+  function startLaunch(sh, x, y, size) {
+    const [dx, dy] = dockPos();
+    fx.flights.push({ id: sh.id, color: sh.color, ammo: sh.ammo, x0: x, y0: y, x1: dx, y1: dy, s0: size, s1: L.cs * 1.85, t: 0, dur: CFG.launchDelay, arc: 60 });
+    sfx.launch(); buzz(8);
+  }
+  // Only a full belt blocks a launch now; a busy dock gets pushed instead.
+  function deny(key) {
+    fx.laneShake[key] = .3; sfx.deny();
+    toast(`Belt full (${g.cap}/${g.cap}): wait for a saucer to leave`);
+  }
+  function toast(msg) { fx.toasts = [{ msg, t: 1.3 }]; }
+  function collectAndNext(mult) {
+    const [px, py] = [VW / 2, 470];
+    for (let k = 0; k < 10; k++) fx.coinsFly.push({ x: px + (Math.random() - .5) * 60, y: py + (Math.random() - .5) * 30, t: -k * .04 });
+    coins += fx.reward * mult; store.set('coins', coins);
+    setTimeout(() => newGame((levelIndex + 1) % PF.LEVELS.length), 650);
+    fx.panelT = -2;
+  }
+
+  // ---------- art: cached cube sprites ----------
+  let cubeCache = {};
+  function cubeSprite(color) {
+    const key = color + L.cs;
+    if (cubeCache[key]) return cubeCache[key];
+    const s = L.cs, px = Math.ceil(s * scale * dpr), c = document.createElement('canvas');
+    c.width = c.height = px; const x = c.getContext('2d'); x.scale(px / s, px / s);
+    const base = COLORS[color], p = 1, w = s - 2 * p, r = Math.max(2, s * .16);
+    x.fillStyle = mix(base, 'k', .45); x.beginPath(); x.roundRect(p, p, w, w, r); x.fill();
+    x.fillStyle = base; x.beginPath(); x.roundRect(p, p, w, w - s * .14, r); x.fill();
+    x.fillStyle = mix(base, 'w', .35); x.beginPath(); x.roundRect(p + w * .12, p + w * .1, w * .76, w * .26, r * .6); x.fill();
+    x.fillStyle = 'rgba(255,255,255,.75)'; x.fillRect(p + w * .2, p + w * .16, w * .14, w * .1);
+    return (cubeCache[key] = c);
+  }
+
+  // saucer = shooter sprite (original design: alien pilot in a mini saucer)
+  function saucer(x, y, size, color, ammo, o = {}) {
+    const a = o.alpha ?? 1, sx = o.sx ?? 1, sy = o.sy ?? 1, look = o.look ?? [0, 1];
+    if (a <= 0) return;
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y); if (o.rot) ctx.rotate(o.rot); ctx.scale(sx, sy);
+    const base = COLORS[color], w = size, h = size * .42;
+    // glow
+    ctx.fillStyle = mix(base, 'w', .1); ctx.globalAlpha = a * .18; ctx.beginPath(); ctx.ellipse(0, h * .3, w * .62, h * .7, 0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = a;
+    // cannon
+    if (o.cannon) { ctx.save(); ctx.rotate(Math.atan2(look[1], look[0])); ctx.fillStyle = '#C9D2F2'; ctx.fillRect(w * .18, -w * .07, w * .32, w * .14); ctx.fillStyle = '#7C86B5'; ctx.fillRect(w * .42, -w * .09, w * .1, w * .18); ctx.restore(); }
+    // dome
+    ctx.beginPath(); ctx.ellipse(0, -h * .2, w * .3, w * .3, 0, Math.PI, 0); ctx.closePath();
+    ctx.fillStyle = 'rgba(190,235,255,.35)'; ctx.fill(); ctx.strokeStyle = 'rgba(230,248,255,.85)'; ctx.lineWidth = Math.max(1, w * .04); ctx.stroke();
+    // pilot eye
+    ctx.fillStyle = mix(base, 'w', .55); ctx.beginPath(); ctx.arc(0, -h * .5, w * .17, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -h * .5, w * .11, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#141833'; ctx.beginPath(); ctx.arc(look[0] * w * .04, -h * .5 + look[1] * w * .04, w * .055, 0, Math.PI * 2); ctx.fill();
+    // body
+    ctx.fillStyle = mix(base, 'k', .35); ctx.beginPath(); ctx.ellipse(0, h * .12, w * .5, h * .5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = base; ctx.beginPath(); ctx.ellipse(0, 0, w * .5, h * .46, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = mix(base, 'w', .35); ctx.beginPath(); ctx.ellipse(-w * .12, -h * .18, w * .26, h * .13, 0, 0, Math.PI * 2); ctx.fill();
+    // rim lights
+    for (let k = -2; k <= 2; k++) { const on = Math.sin(T * 6 + k + (o.seed || 0)) > 0; ctx.fillStyle = on ? '#FFF6B0' : 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.arc(k * w * .19, h * .2, Math.max(1, w * .035), 0, Math.PI * 2); ctx.fill(); }
+    // ammo
+    if (ammo !== '' && ammo != null) {
+      const fs = Math.max(11, Math.round(w * (o.small ? .36 : .4))) * (o.bump ? 1 + o.bump : 1);
+      ctx.font = `800 ${fs}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(2.5, fs * .22); ctx.strokeStyle = '#141833'; ctx.lineJoin = 'round';
+      ctx.strokeText(ammo, 0, h * .02); ctx.fillStyle = '#fff'; ctx.fillText(ammo, 0, h * .02);
+    }
+    ctx.restore();
+  }
+
+  // ---------- background ----------
+  let bgCache = null;
+  function background() {
+    if (!bgCache) {
+      const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
+      const x = c.getContext('2d'); x.scale(scale * dpr, scale * dpr);
+      const gr = x.createLinearGradient(0, 0, 0, VH); gr.addColorStop(0, '#0B0E24'); gr.addColorStop(1, '#1A1240'); x.fillStyle = gr; x.fillRect(0, 0, VW, VH);
+      [[60, 180, 220, 'rgba(155,93,229,.18)'], [340, 560, 240, 'rgba(46,230,230,.10)'], [300, 90, 160, 'rgba(255,93,200,.10)']].forEach(([cx, cy, r, col]) => {
+        const rg = x.createRadialGradient(cx, cy, 0, cx, cy, r); rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = rg; x.fillRect(0, 0, VW, VH); });
+      const rnd = PF.mulberry32(7);
+      for (let i = 0; i < 140; i++) { x.fillStyle = `rgba(255,255,255,${.15 + rnd() * .5})`; const r = rnd() * 1.2 + .3; x.beginPath(); x.arc(rnd() * VW, rnd() * VH, r, 0, Math.PI * 2); x.fill(); }
+      bgCache = c;
+    }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(bgCache, 0, 0); ctx.restore();
+    const rnd = PF.mulberry32(99);
+    for (let i = 0; i < 18; i++) { const x = rnd() * VW, y = rnd() * VH, ph = rnd() * 6; const a = .5 + .5 * Math.sin(T * 2 + ph);
+      ctx.fillStyle = `rgba(255,255,255,${a * .9})`; ctx.fillRect(x - .5, y - 2, 1, 4); ctx.fillRect(x - 2, y - .5, 4, 1); }
+  }
+
+  function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+  function hudButton(r, label) {
+    rr(r.x, r.y, r.w, r.h, 10); ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#DDE4FF'; ctx.font = `600 15px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  }
+  function coinIcon(x, y, r) {
+    ctx.fillStyle = '#E8A317'; ctx.beginPath(); ctx.arc(x, y + 1, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#FFD23F'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#FFF2B0'; ctx.beginPath(); ctx.arc(x - r * .3, y - r * .3, r * .3, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // ---------- main draw ----------
+  function draw() {
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+    background();
+    const sh = fx.shake > 0 ? fx.shake * 6 : 0;
+    ctx.save(); if (sh) ctx.translate((Math.random() - .5) * sh, (Math.random() - .5) * sh);
+    const cs = L.cs, m = CFG.margin;
+
+    // HUD
+    hudButton(BTN.sound, muted ? '🔇' : '🔊'); hudButton(BTN.prev, '‹'); hudButton(BTN.next, '›'); hudButton(BTN.retry, '↻');
+    rr(96, 16, 122, 34, 17); ctx.fillStyle = '#3D8BFF'; ctx.fill(); ctx.strokeStyle = '#9CC3FF'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `800 14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(custom ? 'Test level' : `Level ${levelIndex + 1}`, 157, 27); ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = '#DCEAFF'; ctx.fillText(g.name, 157, 41);
+    rr(310, 16, 78, 34, 17); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+    coinIcon(327, 33, 10); ctx.fillStyle = '#fff'; ctx.font = `800 15px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText(Math.round(coinShown), 342, 34);
+    rr(16, 62, VW - 32, 6, 3); ctx.fillStyle = 'rgba(255,255,255,.1)'; ctx.fill();
+    rr(16, 62, (VW - 32) * (1 - g.remaining / g.total), 6, 3); ctx.fillStyle = '#3DDC84'; ctx.fill();
+
+    // orbital track
+    const [tx, ty] = toScreen(-m - .62, -m - .62), tw = (g.W + 2 * m + 1.24) * cs, th = (g.H + 2 * m + 1.24) * cs;
+    rr(tx, ty, tw, th, cs * 1.1); ctx.fillStyle = '#2B3266'; ctx.fill(); ctx.strokeStyle = '#5A66B0'; ctx.lineWidth = 2; ctx.stroke();
+    rr(tx + cs * 1.24, ty + cs * 1.24, tw - cs * 2.48, th - cs * 2.48, cs * .45); ctx.fillStyle = '#121633'; ctx.fill(); ctx.strokeStyle = '#5A66B0'; ctx.lineWidth = 2; ctx.stroke();
+    // moving chevrons show belt direction
+    const gap = 1.6, off = (T * CFG.speed) % gap;
+    for (let s = off; s < g.lapLen; s += gap) {
+      const p = PF.beltPos(g, s), [x, y] = toScreen(p.x, p.y);
+      const ang = { bottom: 0, right: -Math.PI / 2, top: Math.PI, left: Math.PI / 2 }[p.side];
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.strokeStyle = 'rgba(150,170,255,.28)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-cs * .12, -cs * .22); ctx.lineTo(cs * .1, 0); ctx.lineTo(-cs * .12, cs * .22); ctx.stroke(); ctx.restore();
+    }
+    // dock (launch pad): yellow when free, cyan "push" arrow when a tap would shove the saucer on it
+    const [dx, dy] = dockPos(), busy = PF.dockBlocked(g);
+    rr(dx - cs * .8, dy - cs * .8, cs * 1.6, cs * 1.6, 6); ctx.fillStyle = '#39417F'; ctx.fill();
+    ctx.strokeStyle = busy ? '#2EE6E6' : (Math.sin(T * 5) > 0 ? '#FFD23F' : '#8A93D6'); ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+    const beltFull = g.belt.length >= g.cap;
+    rr(16, L.slotY - 52, 84, 24, 12); ctx.fillStyle = beltFull ? '#FF4D6D' : 'rgba(255,255,255,.08)'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `700 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`Belt ${g.belt.length}/${g.cap}`, 58, L.slotY - 39);
+    const eb = editBtn(); rr(eb.x, eb.y, eb.w, eb.h, 12); ctx.fillStyle = custom ? '#2EE6E6' : 'rgba(255,255,255,.12)'; ctx.fill();
+    ctx.fillStyle = custom ? '#0B0E24' : '#DDE4FF'; ctx.fillText(custom ? '← Editor' : '✎ Editor', eb.x + eb.w / 2, eb.y + 13);
+
+    // board
+    rr(L.bx - 5, L.by - 5, g.W * cs + 10, g.H * cs + 10, 8); ctx.fillStyle = fx.boardFlash > 0 ? `rgba(255,255,255,${.12 + fx.boardFlash * .4})` : '#1C2250'; ctx.fill();
+    for (let r = 0; r < g.H; r++) for (let c = 0; c < g.W; c++) {
+      const v = g.grid[r][c]; if (!v) continue; const [x, y] = toScreen(c, r); ctx.drawImage(cubeSprite(v), x, y, cs, cs);
+    }
+    for (const f of fx.flashes) { const k = f.t / .18; const [x, y] = toScreen(f.c + .5, f.r + .5), s = cs * (1 + k * .8);
+      ctx.globalAlpha = 1 - k; ctx.fillStyle = '#fff'; rr(x - s / 2, y - s / 2, s, s, 4); ctx.fill(); ctx.globalAlpha = 1; }
+    for (const s of fx.shards) { ctx.globalAlpha = Math.max(0, 1 - s.t / s.life); ctx.fillStyle = s.col; ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.rot); ctx.fillRect(-s.s / 2, -s.s / 2, s.s, s.s); ctx.restore(); }
+    ctx.globalAlpha = 1;
+    // laser bolts
+    for (const s of fx.shots) {
+      const k = Math.min(1, s.t / .1), [x1, y1] = toScreen(s.c + .5, s.r + .5);
+      const hx = s.sx + (x1 - s.sx) * k, hy = s.sy + (y1 - s.sy) * k, k0 = Math.max(0, k - .45), tx0 = s.sx + (x1 - s.sx) * k0, ty0 = s.sy + (y1 - s.sy) * k0;
+      ctx.lineCap = 'round'; ctx.strokeStyle = COLORS[s.color]; ctx.lineWidth = Math.max(3, cs * .28); ctx.globalAlpha = .55;
+      ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, cs * .1); ctx.globalAlpha = 1; ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(hx, hy); ctx.stroke();
+    }
+    // saucers on the belt
+    const look = { bottom: [0, -1], right: [-1, 0], top: [0, 1], left: [1, 0] };
+    for (const s of g.belt) {
+      if (s.delay > 0) continue;
+      const p = PF.beltPos(g, s.s); let [x, y] = toScreen(p.x, p.y);
+      const lk = look[p.side], rc = fx.recoil[s.id] || 0, bo = fx.boost[s.id] || 0;
+      x -= lk[0] * rc * 6; y -= lk[1] * rc * 6;
+      fx.lastPos[s.id] = [x, y, s.color];
+      if (bo > 0) { // push streak behind the shoved saucer
+        const back = { bottom: [-1, 0], right: [0, 1], top: [1, 0], left: [0, -1] }[p.side];
+        ctx.strokeStyle = '#2EE6E6'; ctx.globalAlpha = bo * 2.5; ctx.lineWidth = cs * .5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + back[0] * cs * 1.6, y + back[1] * cs * 1.6); ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      saucer(x, y, cs * 1.85, s.color, s.ammo, { cannon: true, look: lk, bump: fx.bump[s.id] || 0, seed: s.id });
+    }
+    for (const r of fx.rings) { const k = r.t / r.life; ctx.strokeStyle = r.col; ctx.globalAlpha = 1 - k; ctx.lineWidth = 3 * (1 - k) + .5;
+      ctx.beginPath(); ctx.arc(r.x, r.y, r.r0 + k * r.r1, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; }
+
+    // slots
+    const full = g.slots.every(Boolean), oneLeft = g.slots.filter(v => !v).length === 1;
+    ctx.fillStyle = '#9AA4D8'; ctx.font = `500 12px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillText('Parking slots', VW / 2, L.slotY - 39);
+    for (let i = 0; i < g.slots.length; i++) {
+      const r = slotRect(i), shk = (fx.slotShake > 0 ? Math.sin(T * 60) * fx.slotShake * 6 : 0) + (fx.laneShake['s' + i] ? Math.sin(T * 60) * fx.laneShake['s' + i] * 10 : 0);
+      rr(r.x + shk, r.y, r.w, r.h, 12); ctx.fillStyle = 'rgba(10,12,34,.75)'; ctx.fill();
+      const warn = full || (oneLeft && Math.sin(T * 8) > 0);
+      ctx.strokeStyle = warn ? '#FF4D6D' : 'rgba(140,155,230,.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+      const s = g.slots[i]; if (s && !fx.hiddenSlot[s.id]) saucer(r.x + r.w / 2 + shk, r.y + r.h / 2 + 3, 40, s.color, s.ammo, { small: true, seed: s.id });
+    }
+
+    // lanes
+    const can = PF.canLaunchWithPush(g);
+    for (let i = 0; i < g.lanes.length; i++) {
+      const lane = g.lanes[i], x = laneX(i), off = fx.laneOff[i], shk = fx.laneShake['l' + i] ? Math.sin(T * 60) * fx.laneShake['l' + i] * 10 : 0;
+      rr(x - 38, L.laneY - 36, 76, 4 * 50 + 22, 18); ctx.fillStyle = 'rgba(255,255,255,.04)'; ctx.fill();
+      for (let k = Math.min(3, lane.length - 1); k >= 0; k--) {
+        const s = lane[k], front = k === 0, y = L.laneY + k * 50 + off;
+        const bob = front && can ? Math.sin(T * 4 + i) * 2 : 0;
+        saucer(x + (front ? shk : 0), y + bob, front ? 50 : 40, s.color, s.ammo, { alpha: front ? 1 : .55, small: !front, seed: s.id });
+      }
+      if (lane.length > 4) { ctx.fillStyle = '#8A93C6'; ctx.font = `500 12px ${FONT}`; ctx.fillText(`+${lane.length - 4}`, x, L.laneY + 4 * 50 - 4); }
+    }
+
+    // flights (lane -> dock, belt -> slot)
+    for (const f of fx.flights) {
+      const k = Math.min(1, f.t / f.dur), e = ease.inOut(k);
+      const x = f.x0 + (f.x1 - f.x0) * e, y = f.y0 + (f.y1 - f.y0) * e - Math.sin(Math.PI * k) * f.arc;
+      const size = f.s0 + (f.s1 - f.s0) * e, sq = k < .15 ? 1 - k * 1.5 : 1;
+      saucer(x, y, size, f.color, f.ammo, { sx: 2 - sq, sy: sq, seed: f.id });
+    }
+    for (const c of fx.confetti) { ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot); ctx.fillStyle = c.col; ctx.globalAlpha = Math.min(1, c.life);
+      ctx.beginPath(); for (let j = 0; j < 5; j++) { const a = j * Math.PI * 2 / 5 - Math.PI / 2; ctx.lineTo(Math.cos(a) * c.s, Math.sin(a) * c.s); ctx.lineTo(Math.cos(a + .63) * c.s * .45, Math.sin(a + .63) * c.s * .45); } ctx.fill(); ctx.restore(); }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // toasts
+    for (const t of fx.toasts) {
+      ctx.globalAlpha = Math.min(1, t.t * 3); ctx.font = `600 13px ${FONT}`; const w = ctx.measureText(t.msg).width + 28;
+      rr(VW / 2 - w / 2, L.slotY - 82, w, 28, 14); ctx.fillStyle = '#FF4D6D'; ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t.msg, VW / 2, L.slotY - 67); ctx.globalAlpha = 1;
+    }
+    if (fx.panelT >= 0) drawPanel();
+    for (const c of fx.coinsFly) { if (c.t < 0) continue; const k = ease.inOut(Math.min(1, c.t / .55)); coinIcon(c.x + (327 - c.x) * k, c.y + (33 - c.y) * k - Math.sin(Math.PI * k) * 60, 9); }
+  }
+
+  function panelButtons() { return { main: { x: VW / 2 - 130, y: 520, w: 124, h: 50 }, alt: { x: VW / 2 + 6, y: 520, w: 124, h: 50 } }; }
+  function drawPanel() {
+    const k = Math.min(1, fx.panelT / .45), s = ease.back(k), won = g.status === 'won';
+    ctx.fillStyle = `rgba(5,6,20,${.72 * Math.min(1, fx.panelT * 3)})`; ctx.fillRect(0, 0, VW, VH);
+    ctx.save(); ctx.translate(VW / 2, 440); ctx.scale(s, s); ctx.translate(-VW / 2, -440);
+    rr(50, 270, 300, 320, 24); ctx.fillStyle = won ? '#2F6FE0' : '#B8324F'; ctx.fill(); ctx.strokeStyle = won ? '#9CC3FF' : '#FF9AB0'; ctx.lineWidth = 3; ctx.stroke();
+    rr(70, 300, 260, 52, 14); ctx.fillStyle = won ? '#1C4FB0' : '#7E1F35'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `900 22px ${FONT}`;
+    ctx.fillText(won ? `LEVEL ${levelIndex + 1} CLEAR!` : 'OUT OF SPACE!', VW / 2, 326);
+    if (won) {
+      // badge: planet with ring + rays
+      ctx.save(); ctx.translate(VW / 2, 252); ctx.rotate(T * .6);
+      for (let j = 0; j < 12; j++) { ctx.rotate(Math.PI / 6); ctx.fillStyle = 'rgba(255,230,120,.35)'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-10, -78); ctx.lineTo(10, -78); ctx.fill(); }
+      ctx.restore();
+      ctx.fillStyle = '#FFD23F'; ctx.beginPath(); ctx.arc(VW / 2, 252, 38, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFF2B0'; ctx.beginPath(); ctx.arc(VW / 2 - 12, 240, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#FF8A3D'; ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(VW / 2, 256, 62, 14, -.25, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = `600 14px ${FONT}`; ctx.fillStyle = '#DCEAFF'; ctx.fillText('REWARDS', VW / 2, 378);
+      rr(110, 395, 180, 96, 16); ctx.fillStyle = '#1C4FB0'; ctx.fill();
+      coinIcon(VW / 2 - 30, 443, 24); ctx.fillStyle = '#fff'; ctx.font = `900 30px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText('+' + Math.round(fx.rewardShown), VW / 2, 445);
+      ctx.textAlign = 'center'; ctx.font = `500 12.5px ${FONT}`; ctx.fillStyle = '#DCEAFF';
+      ctx.fillText(`${g.time.toFixed(1)}s  ·  ${g.taps} taps  ·  ${g.total} cubes`, VW / 2, 503);
+      const b = panelButtons();
+      rr(b.main.x, b.main.y, b.main.w, b.main.h, 14); ctx.fillStyle = '#3DDC84'; ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 17px ${FONT}`; ctx.fillText(custom ? 'Editor' : 'Continue', b.main.x + b.main.w / 2, b.main.y + 26);
+      rr(b.alt.x, b.alt.y, b.alt.w, b.alt.h, 14); ctx.fillStyle = '#FF8A3D'; ctx.fill(); ctx.fillStyle = '#5A2500'; ctx.fillText('▶ x2 coins', b.alt.x + b.alt.w / 2, b.alt.y + 26);
+    } else {
+      saucer(VW / 2, 430, 90, 'k', '', { look: [Math.sin(T * 3), .3] });
+      ctx.font = `600 15px ${FONT}`; ctx.fillStyle = '#FFE3EA';
+      ctx.fillText('Parking slots are full.', VW / 2, 372); ctx.fillText('Clear the belt before slots run out.', VW / 2, 394);
+      ctx.font = `500 12.5px ${FONT}`; ctx.fillText(`${g.total - g.remaining}/${g.total} cubes cleared`, VW / 2, 488);
+      const b = panelButtons(), r = { x: VW / 2 - 90, y: b.main.y, w: 180, h: 50 }; Object.assign(b.main, r);
+      rr(r.x, r.y, r.w, r.h, 14); ctx.fillStyle = '#3DDC84'; ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 17px ${FONT}`; ctx.fillText('Try again', VW / 2, r.y + 26);
+    }
+    ctx.restore();
+  }
+
+  // ---------- loop ----------
+  let last = performance.now();
+  function handleEvents() {
+    for (const e of g.events) {
+      if (e.type === 'push') {
+        // the shoved saucer skips the rest of its hop and gets a speed streak
+        for (const f of fx.flights) if (f.id === e.id && !f.toSlot) f.t = f.dur;
+        fx.boost[e.id] = .35; sfx.push(); buzz(5);
+      }
+      if (e.type === 'hit') {
+        const p = fx.lastPos[e.id]; const [sx, sy] = p ? [p[0], p[1]] : dockPos();
+        fx.shots.push({ ...e, sx, sy, t: 0 }); fx.recoil[e.id] = 1; fx.bump[e.id] = .35; sfx.pew();
+      }
+      if (e.type === 'empty') {
+        const [x, y, color] = fx.lastPos[e.id] || [...dockPos(), 'w'];
+        fx.rings.push({ x, y, r0: 6, r1: 26, t: 0, life: .35, col: COLORS[color] }); sfx.warp();
+        for (let j = 0; j < 8; j++) { const a = Math.random() * 6.28, v = 40 + Math.random() * 60; fx.shards.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: 2.5, col: '#FFF6B0', rot: 0, vr: 0, t: 0, life: .4 }); }
+        fx.flights = fx.flights.filter(f => f.id !== e.id || f.toSlot);
+      }
+      if (e.type === 'toSlot') {
+        const [x, y] = dockPos(), r = slotRect(e.slot);
+        fx.hiddenSlot[e.id] = true;
+        fx.flights.push({ id: e.id, color: e.color, ammo: e.ammo, x0: x, y0: y, x1: r.x + r.w / 2, y1: r.y + r.h / 2 + 3, s0: L.cs * 1.85, s1: 40, t: 0, dur: .38, arc: 40, toSlot: true });
+      }
+      if (e.type === 'won') { fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = 20 + levelIndex * 10; fx.shake = .4;
+        const [cx, cy] = toScreen(g.W / 2, g.H / 2);
+        for (let j = 0; j < 60; j++) { const a = Math.random() * 6.28, v = 80 + Math.random() * 260; fx.confetti.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, s: 4 + Math.random() * 5, rot: 0, vr: (Math.random() - .5) * 8, life: 2.4, col: Object.values(COLORS)[j % 7] }); } }
+      if (e.type === 'lost') { fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
+    }
+    g.events.length = 0;
+  }
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    if (paused) { requestAnimationFrame(frame); return; }
+    T += dt;
+    handleEvents(); // events raised by taps (push) since last frame
+    PF.step(g, dt);
+    handleEvents();
+    // projectile impact -> shards + flash
+    for (const s of fx.shots) { s.t += dt; if (s.t >= .1 && !s.done) { s.done = true; fx.combo++; fx.comboT = .6; sfx.pop(fx.combo);
+      fx.flashes.push({ r: s.r, c: s.c, t: 0 });
+      const [x, y] = toScreen(s.c + .5, s.r + .5), col = COLORS[s.color];
+      for (let j = 0; j < 6; j++) { const a = Math.random() * 6.28, v = 50 + Math.random() * 110; fx.shards.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: L.cs * (.18 + Math.random() * .2), col, rot: Math.random() * 6, vr: (Math.random() - .5) * 14, t: 0, life: .45 + Math.random() * .25 }); } } }
+    fx.shots = fx.shots.filter(s => !s.done);
+    fx.flashes.forEach(f => f.t += dt); fx.flashes = fx.flashes.filter(f => f.t < .18);
+    for (const s of fx.shards) { s.t += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= .96; s.vy *= .96; s.rot += s.vr * dt; }
+    fx.shards = fx.shards.filter(s => s.t < s.life);
+    fx.rings.forEach(r => r.t += dt); fx.rings = fx.rings.filter(r => r.t < r.life);
+    for (const f of fx.flights) { f.t += dt; if (f.t >= f.dur && !f.done) { f.done = true;
+      if (f.toSlot) { delete fx.hiddenSlot[f.id]; sfx.slot(); } else { const [x, y] = dockPos(); fx.rings.push({ x, y, r0: 8, r1: 18, t: 0, life: .3, col: COLORS[f.color] }); } } }
+    fx.flights = fx.flights.filter(f => !f.done);
+    for (const k in fx.recoil) fx.recoil[k] = Math.max(0, fx.recoil[k] - dt * 10);
+    for (const k in fx.bump) fx.bump[k] = Math.max(0, fx.bump[k] - dt * 3);
+    for (const k in fx.boost) fx.boost[k] = Math.max(0, fx.boost[k] - dt);
+    for (const k in fx.laneShake) fx.laneShake[k] = Math.max(0, fx.laneShake[k] - dt);
+    fx.laneOff = fx.laneOff.map(v => v * Math.pow(.0005, dt));
+    fx.slotShake = Math.max(0, fx.slotShake - dt); fx.shake = Math.max(0, fx.shake - dt); fx.boardFlash = Math.max(0, fx.boardFlash - dt * 1.5);
+    fx.comboT -= dt; if (fx.comboT <= 0) fx.combo = 0;
+    fx.toasts.forEach(t => t.t -= dt); fx.toasts = fx.toasts.filter(t => t.t > 0);
+    for (const c of fx.confetti) { c.vy += 260 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.vx *= .99; c.rot += c.vr * dt; c.life -= dt * .5; }
+    fx.confetti = fx.confetti.filter(c => c.life > 0 && c.y < VH + 20);
+    for (const c of fx.coinsFly) c.t += dt; fx.coinsFly = fx.coinsFly.filter(c => c.t < .55);
+    coinShown += (coins - coinShown) * Math.min(1, dt * 6);
+    if (g.status !== 'playing' && fx.panelT !== -2) {
+      fx.endT += dt;
+      const delay = g.status === 'won' ? .9 : 1.1;
+      if (fx.endT >= delay) { if (fx.panelT < 0) fx.panelT = 0; fx.panelT += dt; }
+      if (g.status === 'won' && fx.panelT > .3) fx.rewardShown = Math.min(fx.reward, fx.rewardShown + dt * fx.reward * 1.6);
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  window.SF = {
+    play(level) { newGame(levelIndex, level); paused = false; },
+    resume() { paused = false; },
+    pause() { paused = true; },
+    current: () => custom || PF.LEVELS[levelIndex]
+  };
+  resize(); newGame(levelIndex);
+  requestAnimationFrame(frame);
+})();
+</script>
+<style>
+  /* Level editor: a dark "mission control" panel over the game, same palette as the game */
+  #ed { position: fixed; inset: 0; z-index: 10; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; background: #0B0E24; color: #E6EBFF;
+        font: 15px/1.45 system-ui, -apple-system, sans-serif; -webkit-user-select: none; user-select: none; }
+  #ed[hidden] { display: none; }
+  #ed * { box-sizing: border-box; min-width: 0; }
+  #ed .wrap { max-width: 480px; margin: 0 auto; padding: 0 12px 60px; }
+  #ed .top { position: sticky; top: 0; z-index: 3; background: #0B0E24ee; backdrop-filter: blur(6px); margin: 0 -12px; padding: 10px 12px 8px; border-bottom: 1px solid #252B5A; }
+  #ed .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #ed h1 { font-size: 19px; margin: 0; flex: 1; font-weight: 800; }
+  #ed h2 { font-size: 13px; text-transform: none; color: #9AA4D8; font-weight: 600; margin: 22px 0 8px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  #ed h2 .hint { font-weight: 400; color: #6F78AE; font-size: 12px; }
+  #ed button, #ed select, #ed input[type=text], #ed textarea { font: inherit; color: inherit; background: #1C2250; border: 1px solid #343C7A; border-radius: 10px; min-height: 40px; padding: 6px 12px; }
+  #ed button { cursor: pointer; font-weight: 600; }
+  #ed button:active { transform: scale(.97); }
+  #ed button.go { background: #3DDC84; color: #0D3A22; border-color: #3DDC84; }
+  #ed button.hot { background: #3D8BFF; border-color: #3D8BFF; color: #fff; }
+  #ed button:disabled { opacity: .45; }
+  #ed button:focus-visible, #ed select:focus-visible, #ed input:focus-visible { outline: 2px solid #2EE6E6; outline-offset: 2px; }
+  #ed select, #ed input[type=text] { flex: 1; font-size: 16px; }
+  #ed textarea { width: 100%; font-size: 14px; min-height: 64px; resize: vertical; -webkit-user-select: text; user-select: text; }
+  #ed .card { background: #141A3F; border: 1px solid #252B5A; border-radius: 14px; padding: 12px; }
+  /* difficulty strip */
+  #ed .diff { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 6px 10px; align-items: center; margin-top: 8px; font-size: 13px; }
+  #ed .diff .row { flex-wrap: nowrap; white-space: nowrap; gap: 4px; }
+  #ed .meter { height: 8px; border-radius: 4px; background: #252B5A; overflow: hidden; margin-top: 3px; }
+  #ed .meter i { display: block; height: 100%; border-radius: 4px; transition: width .25s; }
+  #ed .badge { padding: 4px 10px; border-radius: 99px; font-weight: 800; font-size: 13px; white-space: nowrap; }
+  #ed .sub { color: #8A93C6; font-size: 12px; }
+  /* palette + grid */
+  #ed .pal { display: flex; flex-wrap: wrap; gap: 6px; }
+  #ed .chip { width: 38px; height: 38px; border-radius: 9px; border: 2px solid transparent; padding: 0; min-height: 0; position: relative; }
+  #ed .chip.on { border-color: #fff; box-shadow: 0 0 0 2px #2EE6E6; }
+  #ed .chip.erase { background: repeating-linear-gradient(45deg, #1C2250 0 5px, #2A3170 5px 10px); }
+  #ed .tools button { flex: 1; min-width: 0; padding: 6px 4px; font-size: 13px; }
+  #ed .tools button.on { background: #2EE6E6; color: #0B0E24; border-color: #2EE6E6; }
+  #ed .gridbox { display: flex; justify-content: center; margin: 10px 0 6px; }
+  #ed canvas#edGrid { touch-action: none; border-radius: 8px; background: #121633; }
+  #ed .used { display: flex; flex-wrap: wrap; gap: 6px; }
+  #ed .used button { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; min-height: 34px; font-size: 13px; font-weight: 500; }
+  #ed .used i { width: 24px; height: 24px; border-radius: 6px; display: block; }
+  /* knobs */
+  #ed .knob { display: grid; grid-template-columns: minmax(0,1fr) 40px 52px 40px 44px; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #1F2552; }
+  #ed .knob:last-child { border-bottom: 0; }
+  #ed .knob b { font-weight: 600; font-size: 14px; display: block; }
+  #ed .knob .sub { display: block; }
+  #ed .knob button { min-height: 40px; padding: 0; font-size: 20px; }
+  #ed .knob output { text-align: center; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
+  #ed .lock { display: flex; align-items: center; justify-content: center; min-height: 40px; border-radius: 10px; font-size: 16px; cursor: pointer; }
+  #ed .lock input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  #ed .lock:has(input:checked) { background: #3A2A10; outline: 1px solid #FFD23F; }
+  /* queue */
+  #ed .lanes { display: flex; gap: 8px; }
+  #ed .lane { flex: 1; background: #121633; border-radius: 12px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  #ed .lane .sub { margin-bottom: 2px; }
+  #ed .pc { width: 44px; height: 44px; border-radius: 50%; min-height: 0; padding: 0; font-weight: 900; font-size: 15px; color: #fff; border: 2px solid rgba(255,255,255,.25);
+            text-shadow: 0 1px 2px #000, 0 0 3px #000; flex: none; }
+  #ed .pc.sel { border-color: #fff; box-shadow: 0 0 0 3px #2EE6E6; transform: scale(1.08); }
+  #ed .msg { font-size: 13px; color: #FFD23F; margin-top: 6px; min-height: 18px; }
+  #ed input[type=range] { width: 100%; accent-color: #2EE6E6; height: 32px; }
+  #ed .prog { height: 6px; background: #252B5A; border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  #ed .prog i { display: block; height: 100%; width: 0; background: #2EE6E6; transition: width .15s; }
+  #ed .log { font-size: 12.5px; color: #B8C0EC; margin-top: 8px; }
+  #ed .toastE { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2EE6E6; color: #0B0E24; font-weight: 700; padding: 10px 16px; border-radius: 99px; z-index: 5; pointer-events: none; transition: opacity .3s; }
+</style>
+<div id="ed" hidden>
+  <div class="wrap">
+    <div class="top">
+      <div class="row">
+        <h1>Level editor</h1>
+        <button class="go" id="edPlay">▶ Play</button>
+        <button id="edClose" aria-label="Close editor">✕</button>
+      </div>
+      <div class="diff" id="edDiff"></div>
+    </div>
+
+    <h2>Level</h2>
+    <div class="row">
+      <select id="edSource" aria-label="Load level"></select>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="edName" aria-label="Level name" maxlength="30">
+      <button id="edSave">Save</button>
+    </div>
+
+    <h2>Picture <span class="hint" id="edSize"></span></h2>
+    <div class="card">
+      <div class="pal" id="edPal"></div>
+      <div class="row tools" style="margin-top:8px" id="edTools">
+        <button data-t="paint" class="on">✏️ Paint</button>
+        <button data-t="fill">🪣 Fill</button>
+        <button data-t="swap">⇄ Recolor all</button>
+      </div>
+      <div class="gridbox"><canvas id="edGrid"></canvas></div>
+      <div class="row" style="justify-content:space-between">
+        <div class="row"><span class="sub">Width</span><button data-sz="W-">−</button><button data-sz="W+">+</button></div>
+        <div class="row"><span class="sub">Height</span><button data-sz="H-">−</button><button data-sz="H+">+</button></div>
+        <button id="edUndo">↶ Undo</button>
+      </div>
+      <h2 style="margin-top:14px">Colors used <span class="hint">tap one to turn all of it into the selected color</span></h2>
+      <div class="used" id="edUsed"></div>
+    </div>
+
+    <h2>Knobs <span class="hint">🔒 = keep fixed when auto-tuning</span></h2>
+    <div class="card" id="edKnobs"></div>
+
+    <h2>Queue <span class="hint" id="edQHint">tap two pieces to swap them</span></h2>
+    <div class="card">
+      <div class="lanes" id="edLanes"></div>
+      <div class="msg" id="edQMsg"></div>
+      <div class="row"><button id="edQReset" disabled>Reset to auto order</button></div>
+    </div>
+
+    <h2>Difficulty</h2>
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><b>Target: random tapper wins</b><b id="edTargetV"></b></div>
+      <input type="range" id="edTarget" min="20" max="100" step="5" aria-label="Target win rate">
+      <div class="sub">Easy ≥ 90% · Medium 70–90% · Hard 45–70% · Very hard &lt; 45%. The sensible player must still win ≥ 85% (fairness check).</div>
+      <div class="row" style="margin-top:10px">
+        <button class="hot" id="edTune" style="flex:1">Auto-tune to target</button>
+        <button id="edDeep">Deep test</button>
+      </div>
+      <div class="prog"><i id="edProg"></i></div>
+      <div class="log" id="edLog"></div>
+    </div>
+
+    <h2>Notes for Claude <span class="hint">saved inside the level code</span></h2>
+    <textarea id="edNote" placeholder="e.g. the dark cubes should feel like a trap; lanes look too crowded"></textarea>
+
+    <h2>Share</h2>
+    <div class="card">
+      <div class="sub" style="margin-bottom:6px">Copy this code and paste it in our chat, or paste a code here to load it.</div>
+      <textarea id="edCode" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:12px"></textarea>
+      <div class="row" style="margin-top:8px"><button id="edCopy" style="flex:1">Copy code</button><button id="edLoad" style="flex:1">Load pasted code</button></div>
+    </div>
+  </div>
+  <div class="toastE" id="edToast" style="opacity:0"></div>
+</div>
+<script>
+{
+  const PF = window.PF, $ = id => document.getElementById(id), root = $('ed');
+  const KEYS = Object.keys(PF.COLORS);
+  const store = { get(k, d) { try { const v = localStorage.getItem('sf_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('sf_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---------- state ----------
+  let L = null, grid = [], sel = 'g', tool = 'paint', pick = null, undo = [], locks = store.get('ed_locks', {}), target = store.get('ed_target', 70);
+  let simTimer = 0, tuning = false, lastSim = null;
+  const toArt = () => grid.map(r => r.map(v => v || '.').join(''));
+  const level = () => Object.assign({}, L, { art: toArt(), name: $('edName').value.trim() || 'Custom', note: $('edNote').value.trim() || undefined });
+
+  function toast(msg) { const t = $('edToast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.opacity = 0, 1600); }
+
+  function load(spec) {
+    L = PF.normalize(JSON.parse(JSON.stringify(spec)));
+    grid = L.art.map(row => [...row].map(ch => (ch === '.' ? null : ch)));
+    $('edName').value = L.name || 'Custom'; $('edNote').value = L.note || '';
+    undo = []; pick = null;
+    renderAll(); changed(true);
+  }
+
+  // ---------- level source ----------
+  function mine() { return store.get('mylevels', []); }
+  function renderSource(selected) {
+    const opts = ['<option value="">Load a level…</option>'];
+    PF.LEVELS.forEach((l, i) => opts.push(`<option value="b${i}">Level ${i + 1}: ${esc(l.name)}</option>`));
+    mine().forEach((m, i) => opts.push(`<option value="m${i}">My level: ${esc(m.name)}</option>`));
+    opts.push('<option value="new">New blank 12×12</option>');
+    $('edSource').innerHTML = opts.join(''); $('edSource').value = selected || '';
+  }
+  $('edSource').addEventListener('change', e => {
+    const v = e.target.value; if (!v) return;
+    if (v === 'new') load({ name: 'New level', art: Array(12).fill('.'.repeat(12)), cap: 4, slots: 4, minChunk: 3, maxChunk: 8, seed: 1 });
+    else if (v[0] === 'b') load(PF.LEVELS[+v.slice(1)]);
+    else { try { load(PF.decodeLevel(mine()[+v.slice(1)].code)); } catch (err) { toast('Could not load that level'); } }
+    e.target.value = '';
+  });
+  $('edSave').addEventListener('click', () => {
+    const l = level(), list = mine(), i = list.findIndex(m => m.name === l.name);
+    const item = { name: l.name, code: PF.encodeLevel(l) };
+    if (i >= 0) list[i] = item; else list.push(item);
+    store.set('mylevels', list); renderSource(); toast(i >= 0 ? 'Saved (updated)' : 'Saved to My levels');
+  });
+
+  // ---------- picture ----------
+  function renderPalette() {
+    $('edPal').innerHTML = KEYS.map(k => `<button class="chip${sel === k ? ' on' : ''}" data-c="${k}" style="background:${PF.COLORS[k]}" aria-label="${PF.COLOR_NAMES[k]}"></button>`).join('')
+      + `<button class="chip erase${sel === null ? ' on' : ''}" data-c="." aria-label="Eraser"></button>`;
+  }
+  $('edPal').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; sel = b.dataset.c === '.' ? null : b.dataset.c; renderPalette(); });
+  $('edTools').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tool = b.dataset.t;
+    [...$('edTools').children].forEach(x => x.classList.toggle('on', x === b)); });
+
+  const cv = $('edGrid'), cx = cv.getContext('2d');
+  let cell = 20;
+  function drawGrid() {
+    const H = grid.length, W = grid[0].length, avail = Math.min(root.clientWidth - 48, 432);
+    cell = Math.max(10, Math.floor(avail / Math.max(W, H)));
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    cv.width = W * cell * dpr; cv.height = H * cell * dpr; cv.style.width = W * cell + 'px'; cv.style.height = H * cell + 'px';
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // depth hint: buried cubes get a small dot (they are what "hardness" feeds you early)
+    const g = { W, H, grid };
+    const exposed = new Set();
+    for (const side of ['top', 'bottom']) for (let c = 0; c < W; c++) { const f = PF.firstCube(g, side, c); f && exposed.add(f.r * 99 + f.c); }
+    for (const side of ['left', 'right']) for (let r = 0; r < H; r++) { const f = PF.firstCube(g, side, r); f && exposed.add(f.r * 99 + f.c); }
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+      const v = grid[r][c], x = c * cell, y = r * cell;
+      if (!v) { cx.fillStyle = (r + c) % 2 ? '#151a3e' : '#121633'; cx.fillRect(x, y, cell, cell); continue; }
+      cx.fillStyle = PF.COLORS[v]; cx.beginPath(); cx.roundRect(x + 1, y + 1, cell - 2, cell - 2, Math.max(2, cell * .15)); cx.fill();
+      if (!exposed.has(r * 99 + c) && cell >= 14) { cx.fillStyle = 'rgba(0,0,0,.28)'; cx.beginPath(); cx.arc(x + cell / 2, y + cell / 2, cell * .12, 0, 7); cx.fill(); }
+    }
+    $('edSize').textContent = `${W}×${H} · ${grid.flat().filter(Boolean).length} cubes · dot = not reachable yet`;
+  }
+  function snapshot() { undo.push(JSON.stringify(grid)); if (undo.length > 40) undo.shift(); }
+  function cellAt(e) { const b = cv.getBoundingClientRect(); return { r: Math.floor((e.clientY - b.top) / cell), c: Math.floor((e.clientX - b.left) / cell) }; }
+  function inside(r, c) { return r >= 0 && c >= 0 && r < grid.length && c < grid[0].length; }
+  function fill(r, c, from, to) {
+    if (from === to) return; const st = [[r, c]];
+    while (st.length) { const [y, x] = st.pop(); if (!inside(y, x) || grid[y][x] !== from) continue; grid[y][x] = to; st.push([y + 1, x], [y - 1, x], [y, x + 1], [y, x - 1]); }
+  }
+  function recolor(from, to) { if (from === to) return; grid.forEach(row => row.forEach((v, i) => { if (v === from) row[i] = to; })); }
+  let painting = false;
+  cv.addEventListener('pointerdown', e => {
+    const { r, c } = cellAt(e); if (!inside(r, c)) return;
+    snapshot();
+    if (tool === 'fill') { fill(r, c, grid[r][c], sel); afterPaint(); return; }
+    if (tool === 'swap') { if (grid[r][c]) recolor(grid[r][c], sel); afterPaint(); return; }
+    painting = true; cv.setPointerCapture(e.pointerId); grid[r][c] = sel; drawGrid();
+  });
+  cv.addEventListener('pointermove', e => { if (!painting) return; const { r, c } = cellAt(e); if (inside(r, c) && grid[r][c] !== sel) { grid[r][c] = sel; drawGrid(); } });
+  const endPaint = () => { if (painting) { painting = false; afterPaint(); } };
+  cv.addEventListener('pointerup', endPaint); cv.addEventListener('pointercancel', endPaint);
+  function afterPaint() { pictureChanged(); }
+  function pictureChanged() {
+    if (L.queue) { delete L.queue; $('edQMsg').textContent = 'Picture changed, so the hand-made order was reset to auto.'; }
+    drawGrid(); renderUsed(); changed();
+  }
+  $('edUndo').addEventListener('click', () => { if (!undo.length) return toast('Nothing to undo'); grid = JSON.parse(undo.pop()); pictureChanged(); });
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-sz]'); if (!b) return;
+    const [d, op] = [b.dataset.sz[0], b.dataset.sz[1]], H = grid.length, W = grid[0].length, lim = PF.LIMITS[d];
+    snapshot();
+    if (d === 'W') { if (op === '+' && W < lim[1]) grid.forEach(r => r.push(null)); else if (op === '-' && W > lim[0]) grid.forEach(r => r.pop()); }
+    else { if (op === '+' && H < lim[1]) grid.push(Array(W).fill(null)); else if (op === '-' && H > lim[0]) grid.pop(); }
+    pictureChanged();
+  });
+  function renderUsed() {
+    const counts = {}; grid.flat().forEach(v => v && (counts[v] = (counts[v] || 0) + 1));
+    const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    $('edUsed').innerHTML = keys.map(k => `<button data-u="${k}"><i style="background:${PF.COLORS[k]}"></i>${PF.COLOR_NAMES[k]} ${counts[k]}</button>`).join('')
+      + `<span class="sub" style="align-self:center">${keys.length} color${keys.length === 1 ? '' : 's'}</span>`;
+  }
+  $('edUsed').addEventListener('click', e => { const b = e.target.closest('[data-u]'); if (!b) return;
+    if (sel === null) return toast('Pick a color first (eraser would delete them)');
+    if (b.dataset.u === sel) return toast('Already that color');
+    snapshot(); recolor(b.dataset.u, sel); toast(`All ${PF.COLOR_NAMES[b.dataset.u]} → ${PF.COLOR_NAMES[sel]}`); pictureChanged(); });
+
+  // ---------- knobs ----------
+  const KNOBS = [
+    { k: 'cap', label: 'Belt capacity', sub: 'saucers on the belt at once (min 4)', step: 1 },
+    { k: 'slots', label: 'Parking slots', sub: 'min 4', step: 1 },
+    { k: 'lanes', label: 'Lanes', sub: 'queues to pick from', step: 1 },
+    { k: 'minChunk', label: 'Ammo min', sub: 'smallest number on a saucer', step: 1 },
+    { k: 'maxChunk', label: 'Ammo max', sub: 'bigger = fewer, longer-lived saucers', step: 1 },
+    { k: 'hardness', label: 'Hardness', sub: 'queue feeds buried colors first', step: 0.1 },
+    { k: 'seed', label: 'Deal #', sub: 'which shuffle players get', step: 1, dice: true }
+  ];
+  function renderKnobs() {
+    $('edKnobs').innerHTML = KNOBS.map(o => `<div class="knob"><div><b>${o.label}</b><span class="sub">${o.sub}</span></div>
+      <button data-k="${o.k}" data-d="-1" aria-label="Decrease ${o.label}">−</button><output id="kv_${o.k}"></output>
+      <button data-k="${o.k}" data-d="1" aria-label="Increase ${o.label}">+</button>
+      ${o.dice ? `<button data-dice="1" aria-label="Random deal">🎲</button>` : `<label class="lock" title="Lock for auto-tune"><input type="checkbox" data-lock="${o.k}" ${locks[o.k] ? 'checked' : ''}>🔒</label>`}</div>`).join('');
+    updateKnobValues();
+  }
+  function updateKnobValues() { for (const o of KNOBS) $('kv_' + o.k).textContent = o.k === 'hardness' ? L.hardness.toFixed(1) : L[o.k]; }
+  $('edKnobs').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.dice) L.seed = 1 + Math.floor(Math.random() * 9999);
+    else { const o = KNOBS.find(x => x.k === b.dataset.k); L[o.k] = +(L[o.k] + o.step * b.dataset.d).toFixed(2); if (o.k === 'seed') L.seed = Math.max(1, L.seed); }
+    const prev = L.queue; L = PF.normalize(L);
+    if (prev) { delete L.queue; $('edQMsg').textContent = 'Knob changed, so the hand-made order was reset to auto.'; }
+    updateKnobValues(); changed();
+  });
+  $('edKnobs').addEventListener('change', e => { const c = e.target.closest('[data-lock]'); if (!c) return; locks[c.dataset.lock] = c.checked; store.set('ed_locks', locks); });
+
+  // ---------- queue ----------
+  function currentQueue() { return PF.buildQueue(level()).map(l => l.map(s => [s.color, s.ammo])); }
+  function renderQueue() {
+    const q = currentQueue();
+    $('edLanes').innerHTML = q.map((lane, i) => `<div class="lane"><span class="sub">Lane ${i + 1} · ${lane.length}</span>${lane.map(([c, a], j) =>
+      `<button class="pc${pick && pick[0] === i && pick[1] === j ? ' sel' : ''}" data-l="${i}" data-j="${j}" style="background:${PF.COLORS[c]}" aria-label="${PF.COLOR_NAMES[c]} ${a}">${a}</button>`).join('')}</div>`).join('');
+    $('edQReset').disabled = !L.queue;
+    $('edQHint').textContent = L.queue ? 'hand-made order · tap two to swap' : 'auto order · tap two pieces to swap them';
+  }
+  $('edLanes').addEventListener('click', e => {
+    const b = e.target.closest('.pc'); if (!b) return;
+    const here = [+b.dataset.l, +b.dataset.j];
+    if (!pick) { pick = here; return renderQueue(); }
+    if (pick[0] === here[0] && pick[1] === here[1]) { pick = null; return renderQueue(); }
+    const q = currentQueue(), t = q[pick[0]][pick[1]]; q[pick[0]][pick[1]] = q[here[0]][here[1]]; q[here[0]][here[1]] = t;
+    L.queue = q; pick = null; $('edQMsg').textContent = '';
+    renderQueue(); changed();
+  });
+  $('edQReset').addEventListener('click', () => { delete L.queue; pick = null; $('edQMsg').textContent = ''; renderQueue(); changed(); });
+
+  // ---------- difficulty (bots) ----------
+  const colorFor = x => x >= .9 ? '#3DDC84' : x >= .7 ? '#FFD23F' : x >= .45 ? '#FF8A3D' : '#FF4D6D';
+  const LABEL_COL = { Easy: '#3DDC84', Medium: '#FFD23F', Hard: '#FF8A3D', 'Very hard': '#FF4D6D', Unfair: '#9B5DE5' };
+  function renderDiff(s, d) {
+    if (!s) { $('edDiff').innerHTML = '<span class="sub">Bots are playing…</span>'; return; }
+    const lab = PF.difficultyLabel(d.random, d.greedy);
+    const m = (t, x, note) => `<div><div class="row" style="justify-content:space-between"><span>${t}</span><b>${Math.round(x * 100)}%</b></div><div class="meter"><i style="width:${x * 100}%;background:${colorFor(x)}"></i></div>${note ? `<span class="sub">${note}</span>` : ''}</div>`;
+    $('edDiff').innerHTML = m('Sensible player', d.greedy) + m('Random tapper', d.random)
+      + `<span class="badge" style="background:${LABEL_COL[lab]};color:#0B0E24">${lab}</span>`
+      + `<span class="sub" style="grid-column:1/-1">This deal, ${d.n} bot games each · ${d.avgTime.toFixed(0)}s avg win · ${d.parks.toFixed(1)} parks/game`
+      + (L.queue ? ' · hand-made queue' : ` · settings across ${s.n} deals: ${Math.round(s.random * 100)}% random`) + '</span>';
+  }
+  function runSim(n = 40) {
+    const lv = level();
+    if (!grid.flat().some(Boolean)) { $('edDiff').innerHTML = '<span class="sub">Paint some cubes to see difficulty.</span>'; return; }
+    const d = PF.simulate(lv, { n, fixedDeal: true }), s = lv.queue ? d : PF.simulate(lv, { n });
+    lastSim = { s, d }; renderDiff(s, d);
+  }
+  function changed(now) {
+    renderQueue(); $('edCode').value = PF.encodeLevel(level());
+    clearTimeout(simTimer); simTimer = setTimeout(() => runSim(), now ? 0 : 350);
+  }
+  $('edName').addEventListener('input', () => { $('edCode').value = PF.encodeLevel(level()); });
+  $('edNote').addEventListener('input', () => { $('edCode').value = PF.encodeLevel(level()); });
+
+  // Auto-tune: PF.tune searches unlocked knobs toward the target (fairness floor: sensible player >= 85%),
+  // then picks the deal closest to target. We step the generator and repaint the progress bar between steps.
+  const sleep = () => new Promise(r => setTimeout(r, 0));
+  async function autoTune() {
+    if (tuning) return; tuning = true; $('edTune').disabled = true;
+    if (L.queue) { delete L.queue; $('edQMsg').textContent = 'Auto-tune uses auto order (hand-made order cleared).'; }
+    const tgt = target / 100, prog = $('edProg'), log = $('edLog'), it = PF.tune(level(), tgt, locks);
+    let r, k = 0, t0 = performance.now();
+    while (!(r = it.next()).done) {
+      const p = r.value;
+      prog.style.width = (p.dealPick != null ? 85 + p.dealPick / 20 * 15 : Math.min(85, p.evals / p.maxEvals * 85)) + '%';
+      log.textContent = p.dealPick != null ? `Picking the best deal… (${p.dealPick + 1}/20)` : `Trying settings… ${p.evals} tried · now: random ${Math.round(p.s.random * 100)}%, sensible ${Math.round(p.s.greedy * 100)}%`;
+      if (performance.now() - t0 > 40 || ++k % 3 === 0) { await sleep(); t0 = performance.now(); }
+    }
+    L = Object.assign(PF.normalize(r.value.level), { art: toArt() });
+    updateKnobValues(); runSim(60); changed(true);
+    const hit = lastSim && Math.abs(lastSim.d.random - tgt) <= .1;
+    log.innerHTML = `${hit ? '✅ On target' : '⚠️ Closest I could get'}: random tapper ${Math.round(lastSim.d.random * 100)}% (target ${target}%), sensible ${Math.round(lastSim.d.greedy * 100)}%. ${r.value.evals} settings + 20 deals tried.`
+      + (hit ? '' : '<br>The picture limits how hard it can get: bury colors under other colors, add colors, or unlock more knobs.');
+    prog.style.width = '100%'; setTimeout(() => prog.style.width = 0, 800);
+    tuning = false; $('edTune').disabled = false;
+  }
+  $('edTune').addEventListener('click', autoTune);
+  $('edDeep').addEventListener('click', async () => { $('edLog').textContent = 'Running 200 games per bot…'; await sleep(); await sleep(); runSim(200); $('edLog').textContent = 'Deep test done (200 games per bot, numbers above).'; });
+  $('edTarget').addEventListener('input', e => { target = +e.target.value; $('edTargetV').textContent = target + '%'; store.set('ed_target', target); });
+
+  // ---------- share ----------
+  $('edCopy').addEventListener('click', async () => {
+    const code = PF.encodeLevel(level()); $('edCode').value = code;
+    try { await navigator.clipboard.writeText(code); toast('Code copied'); }
+    catch (e) { const t = $('edCode'); t.focus(); t.select(); toast('Select the code and copy it'); }
+  });
+  $('edLoad').addEventListener('click', () => { try { load(PF.decodeLevel($('edCode').value)); toast('Level loaded'); } catch (e) { toast('That code didn\'t work'); } });
+
+  // ---------- open / close / play ----------
+  function renderAll() { renderPalette(); drawGrid(); renderUsed(); renderKnobs(); renderQueue(); }
+  function open(spec) {
+    root.hidden = false; root.scrollTop = 0; window.SF && window.SF.pause();
+    if (spec) load(spec); else if (!L) load(PF.LEVELS[0]);
+    if (location.hash !== '#editor') history.replaceState(null, '', '#editor');
+  }
+  function close() { root.hidden = true; if (location.hash === '#editor') history.replaceState(null, '', location.pathname + location.search); }
+  $('edClose').addEventListener('click', () => { close(); window.SF.resume(); });
+  $('edPlay').addEventListener('click', () => {
+    if (!grid.flat().some(Boolean)) return toast('Paint some cubes first');
+    close(); window.SF.play(level());
+  });
+  window.addEventListener('resize', () => { if (!root.hidden) drawGrid(); });
+  $('edTarget').value = target; $('edTargetV').textContent = target + '%';
+  renderSource();
+  window.EDITOR = { open, close, get level() { return level(); } };
+  if (location.hash === '#editor') setTimeout(() => { window.SF && (window.SF.current && open(window.SF.current())); }, 0);
+}
+</script>
+
+<script>if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
+</body>
+</html>
