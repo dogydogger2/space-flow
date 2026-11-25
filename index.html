@@ -22,6 +22,39 @@
 <body>
 <canvas id="c" aria-label="Space-themed color puzzle game"></canvas>
 <script>
+window.SF_LEVELS = [
+ {"name":"Moon","seed":11,"minChunk":8,"maxChunk":16,"cap":5,"slots":5,"art":["...yyyy...","..yyyyyy..",".yyoyyyyy.",".yyyyyoyy.",".yyyyyyyy.",".yoyyyyyy.",".yyyyyoyy.","..yyyyyy..","...yyyy..."],"target":1},
+ {"name":"Rocket","seed":23,"minChunk":5,"maxChunk":12,"cap":5,"slots":5,"art":["....rr....","...rwwr...","...wwww...","..wwccww..","..wwccww..","..wwwwww..","..wwwwww..","..wwwwww..",".rwwwwwwr.","rrwwwwwwrr","rr.oyyo.rr","...oyyo...","....oo...."],"target":1},
+ {"name":"Ringed planet","seed":37,"minChunk":2,"maxChunk":5,"cap":4,"slots":4,"hardness":0.85,"art":[".....pppp.....","...pppppppp...","..ppmmppppmmp.",".pppppppmmmpp.","yyyppppppppyyy","yyyyyyyyyyyyyy",".yyyyyyyyyyyy.",".ppmmmpppppmp.","..pppppmmpp...","...pppppppp...",".....pppp....."],"target":1},
+ {"name":"Saucer","seed":41,"minChunk":2,"maxChunk":5,"cap":4,"slots":4,"hardness":0.85,"art":["......cccc......",".....cwwccc.....","....cccccccc....","..pppppppppppp..",".pmmpmmpmmpmmpp.","pppppppppppppppp",".pppppppppppppp.","...oo..oo..oo...","..yyy.yyyy.yyy..",".yyyy.yyyy.yyyy."],"target":1},
+ {"name":"Alien","seed":1917,"minChunk":2,"maxChunk":6,"cap":4,"slots":4,"hardness":0.7,"art":["...mmmmmm...","..mmmmmmmm..",".mmmmmmmmmm.",".mkkmmmmkkm.","mkkkkmmkkkkm","mkwkkmmkwkkm","mkkkkmmkkkkm",".mmmmmmmmmm.","..mkmmmmkm..","...mkkkkm...","....mmmm....",".....mm....."],"target":0.55},
+ {"name":"Star","seed":100,"minChunk":2,"maxChunk":6,"cap":4,"slots":4,"lanes":3,"hardness":0.5,"target":1,"art":[".....y.....",".....y.....",".....y.....","....yyy....","yyyyyyyyyyy","..yyoooyy..","...yoooy...","...yoooy...","...yy.yy...","..yy...yy..","..........."]},
+ {"name":"Comet","seed":6184,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":0.9,"target":0.9,"art":["c...........",".cc.........",".bccc.......","..bbccc.....","...bbccc....","....bbcwww..",".....bwwwww.",".....wwcccww",".....wwcyccw",".....wwcccww","......wwwww.",".......www.."]},
+ {"name":"Sleepy alien","seed":1843,"minChunk":1,"maxChunk":2,"cap":4,"slots":4,"lanes":4,"hardness":1,"target":0.85,"art":["...ggggg...","..ggggggg..",".ggggggggg.","ggggggggggg","ggggggggggg","gkkkgggkkkg","ggggggggggg",".ggggggggg.",".gggkkkggg.","..ggggggg..",".....g....."]},
+ {"name":"Blue rocket","seed":6184,"minChunk":2,"maxChunk":5,"cap":4,"slots":4,"lanes":3,"hardness":0.8,"target":0.8,"art":["....rr....","...rbbr...","...bwwb...","..bbwwbb..","..bccccb..","..bccccb..","..bbbbbb..","..bbbbbb..",".rbbbbbbr.","rrbbbbbbrr","rr.yooy.rr","...yooy...","....oo....","....yy...."]},
+ {"name":"Angry alien","seed":2793,"minChunk":3,"maxChunk":10,"cap":4,"slots":4,"lanes":3,"hardness":0.7,"target":0.55,"art":["...rrrrrr...","..rrrrrrrr..",".rkkrrrrkkr.","rrrkkrrkkrrr","rrkkkrrkkkrr","rrkwkrrkwkrr","rrkykrrkykrr","rrrkrrrrkrrr",".rrrrkkrrrr.",".rrrkrrkrrr.","...rrrrrr...","............"]},
+ {"name":"Crater moon","seed":105,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":0,"target":0.95,"art":["....wwww....","..wwwwwwww..",".wwkkwwwwww.",".wkkkkwwkww.","wwkkkkwwwwww","wwwkkwwwwwww","wwwwwwkkkkww","wwwwwwkkkkww",".wwwkwkkkkw.",".wwwkwwwwww.","..wwwwwwww..","....wwww...."]},
+ {"name":"Banded planet","seed":1826,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":0.6,"target":0.85,"art":["....yyyyy....","..yyyyyyyyy..",".yyyywwyyyyy.",".ooooooooooo.","oooocooooocoo","ooooooooooooo","nnnnnnnnnnnnn","nnnwwnnrrrnnn","ooooooorrrooo",".ooocoooooco.",".ooooooooooo.","..yyyywyyyy..","....yyyyy...."]},
+ {"name":"Satellite","seed":7897,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":1,"target":0.8,"art":["......k......","......k......","bbbb.www.bbbb","bcbc.wkw.bcbc","bbbbkwwwkbbbb","bcbc.wyw.bcbc","bbbb.www.bbbb","......k......",".....kkk.....","............."]},
+ {"name":"Astronaut helmet","seed":6036,"minChunk":6,"maxChunk":11,"cap":4,"slots":4,"lanes":3,"hardness":0,"target":0.75,"art":["....wwwww....","..wwwwwwwww..",".wwwwwwwwwww.",".wwkkkkkkkww.","wwkkcckkkkkww","wwkkckkkkkkww","wwkkkkkkkkkww","wwkkkkkkkkkww","wwwkkkkkckwww",".wwwwkkkwwww.",".wwwwwwwwwww.","..ooooooooo..","..oowwwwwoo.."]},
+ {"name":"Cyclops alien","seed":1298,"minChunk":2,"maxChunk":5,"cap":4,"slots":4,"lanes":3,"hardness":0.5,"target":0.5,"art":["...ypppppy...","..ppppppppp..",".ppppppppppp.",".ppppwwwpppp.","ppppwwbwwpppp","ppppwbkbwpppp","ppppwbbbwpppp","pppppwwwppppp","ppppkpppkpppp",".ppppkkkpppp.","..ppppppppp..","...ppppppp...","......p......"]},
+ {"name":"Sun","seed":110,"minChunk":1,"maxChunk":4,"cap":4,"slots":4,"lanes":3,"hardness":0,"target":0.95,"art":["..............",".....o..o.....",".....oyyo.....","..ooyyyyyyoo..","..oyyyyyyyyo..","...yywwwwyy...",".oyyywwwwyyyo.",".oyyywwwwyyyo.","...yywwwwyy...","..oyyyyyyyyo..","..ooyyyyyyoo..",".....oyyo.....",".....o..o.....",".............."]},
+ {"name":"Big UFO","seed":4734,"minChunk":1,"maxChunk":2,"cap":4,"slots":4,"lanes":3,"hardness":0.8,"target":0.8,"art":[".......cc.......","......cccc......",".....ccggcc.....","....cccccccc....","..pppppppppppp..","pppppppppppppppp","ppyppyppypyppypp",".pppppppppppppp.","....pppppppp....","....kkkkkkkk....","...oo......oo..."]},
+ {"name":"Surprised alien","seed":1029,"minChunk":4,"maxChunk":7,"cap":4,"slots":4,"lanes":3,"hardness":1,"target":0.75,"art":["...pcccccp...","..ccccccccc..",".cwcccccccwc.",".wwwcccccwww.","wkbbwcccwkbbw","wbbbwcccwbbbw","wbbbwcccwbbbw","cwwwcccccwwwc","ccwcckkkccwcc",".cccckrkcccc.","..ccckrkccc..","...ccccccc...","......c......"]},
+ {"name":"Blue ringed planet","seed":9235,"minChunk":2,"maxChunk":6,"cap":4,"slots":4,"lanes":3,"hardness":1,"target":0.7,"art":[".....bbbbb.....","....bbbcbbb....","...bbccbwwbb...","..bbwwbbbbbbb..","yyybbbbbbbppyyy","yyyyoyyyyyoyyyy",".yyyyyyoyyyyyy.","..bbbppbbwwbb..","...bbbbbbbbb...","....bbcbbbb....",".....bbbbb....."]},
+ {"name":"Black hole","seed":9805,"minChunk":8,"maxChunk":12,"cap":4,"slots":4,"lanes":3,"hardness":0,"target":0.45,"art":["....yyyyyy....","...yyooooyy...","..yooooooooy..",".yoommmmmmooy.","yyommppppmmoyy","yoomppkkppmooy","yoompkkkkpmooy","yoompkkkkpmooy","yoomppkkppmooy","yyommppppmmoyy",".yoommmmmmooy.","..yooooooooy..","...yyooooyy...","....yyyyyy...."]},
+ {"name":"Rocket launch","seed":8979,"minChunk":7,"maxChunk":11,"cap":4,"slots":4,"lanes":3,"hardness":0.6,"target":0.9,"art":[".....ww.....","....wwww....","....rrrr....","...rwwwwr...","...wccccw...","...wccccw...","...wwwwww...","...wwwwww...","..rwwwwwwr..",".rrwwwwwwrr.","rr.wwwwww.rr","...oooooo...","...yyooyy...","....yyyy....","....oyyo....",".....yy....."]},
+ {"name":"Wink alien","seed":4106,"minChunk":5,"maxChunk":8,"cap":4,"slots":4,"lanes":3,"hardness":0.5,"target":0.8,"art":["....oooooo....","..oooooooooo..",".oooooooooooo.",".oooooooookoo.","oooooooookkkoo","ooooooookwkkko","ooooooookkkkko","okkkkkookkkkko","omokoooookkkmo",".oookwwwwkkoo.",".ooookkkkoooo.","..oooooooooo..","...oooooooo...",".............."]},
+ {"name":"Earth","seed":4068,"minChunk":6,"maxChunk":9,"cap":4,"slots":4,"lanes":3,"hardness":1,"target":0.7,"art":["....bbbbbb....","...bbbbbbbb...","..bbbggbbbbb..",".bbggggbwwwwb.","bbbgggggbbbbbb","bbwwwggbbbbbbb","bbbgggbbbbggbb","bbbggbbbbgggbb","bbbggbbbbgggbb","bbbbggbbbgggbb",".bbbbbbbbggbb.","..bbbbwwwgbb..","...bbbbbbbb...","....bbbbbb...."]},
+ {"name":"Space station","seed":9694,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":0.6,"target":0.65,"art":[".......kk.......",".......kk.......","bbbb...ww...bbbb","bcbc..wwww..bcbc","bbbbkkwyywkkbbbb","bcbc..wwww..bcbc","bbbb.owwwwo.bbbb",".....owccwo.....",".....owccwo.....","......wwww......",".......rr.......",".......rr......."]},
+ {"name":"Three-eyed alien","seed":781,"minChunk":2,"maxChunk":5,"cap":4,"slots":4,"lanes":4,"hardness":0.6,"target":0.45,"art":["....mggggm....","..gggggggggg..",".gggggggggggg.",".gggggkkggggg.","ggggggkwgggggg","ggkkggkkggkkgg","ggkwkggggkwkgg","ggkkggggggkkgg","gggggggggggggg",".gggkggggkggg.",".ggggkkkkgggg.","..gggggggggg..","...gggggggg...",".............."]},
+ {"name":"Robot","seed":3821,"minChunk":3,"maxChunk":7,"cap":4,"slots":4,"lanes":4,"hardness":0,"target":0.9,"art":["......r......","......b......","..bbbbbbbbb..","..bwwwwwwwb..","..bwcwwwcwb..","..bwwwwwwwb..","..bwyyyyywb..","..bbbbbbbbb..","....bbbbb....",".bbbwwwwwbbb.","bb.bwrgbwb.bb","bb.bwwwwwb.bb","...bwwwwwb...","...bb...bb...","..bbb...bbb.."]},
+ {"name":"Jupiter","seed":7670,"minChunk":6,"maxChunk":10,"cap":5,"slots":4,"lanes":3,"hardness":0.6,"target":0.75,"art":[".....wwwwww.....","...wwwwwwwwww...","..nnnnnnnnnnnn..",".nnnnnnnnnnnnnn.",".oooooooooooooo.","oooooooooooooooo","yyyyyyyyyyyyyyyy","yyyyyyyyyyyyyyyy","oooooooooooooooo","nnnnnnnnnrrrnnnn","nnnnnnnnrmmmrnnn",".wwwwwwwwrrrwww.",".wwwwwwwwwwwwww.","..nnnnnnnnnnnn..","...nnnnnnnnnn...",".....oooooo....."]},
+ {"name":"Alien in UFO","seed":8048,"minChunk":4,"maxChunk":8,"cap":4,"slots":4,"lanes":4,"hardness":0.4,"target":0.65,"art":["................",".....cccccc.....","....cccccccc....","....ccggggcc....","...ccgwggwgcc...","...ccgkggkgcc...","...ccggggggcc...","...ccggggggcc...","....pppppppp....",".pppppppppppppp.","ppyppyppypyppypp",".pppppppppppppp.","....pppppppp....",".....kkkkkk....."]},
+ {"name":"Laughing alien","seed":5140,"minChunk":1,"maxChunk":3,"cap":4,"slots":4,"lanes":3,"hardness":0.6,"target":0.6,"art":[".....mmmmm.....","...mmmmmmmmm...","..mmmmmmmmmmm..",".mmmmmmmmmmmmm.",".mmmmmmmmmmmmm.","mmmmmmmmmmmmmmm","mmmmmmmmmmmmmmm","mkkkkkmmmkkkkkm","mmmmmmmmmmmmmmm","mrmmkmmmmmkmmrm",".cmmmkwwwkmmmc.",".cmmmmkkkmmmmc.","..mmmmmmmmmmm..","....mmmmmmm....",".......m......."]},
+ {"name":"Planet core","seed":9747,"minChunk":6,"maxChunk":10,"cap":4,"slots":6,"lanes":4,"hardness":0,"target":0.4,"art":["......bbbbb......","....bbbgggbbb....","..bbbgggggggbbb..","..bggnnnnnnnggb..",".bbgnnooooonngbb.",".bgnnoorrroonngb.","bbgnoorryrroongbb","bggnorrywyrronggb","bggnorywwwyronggb","bggnorrywyrronggb","bbgnoorryrroongbb",".bgnnoorrroonngb.",".bbgnnooooonngbb.","..bggnnnnnnnggb..","..bbbgggggggbbb..","....bbbgggbbb....","......bbbbb......"]}
+]
+;
 // Pixel Flow-style core rules. Pure logic, no rendering: runs in browser and in Node (for bot tests).
 (function (root) {
   const COLORS = {
@@ -34,24 +67,8 @@
   // Level format (shared by web + Godot): name, art[], cap = belt capacity (min 4), slots = parking slots (min 4),
   // minChunk/maxChunk = ammo per piece, hardness 0-1 = how much the queue feeds buried colors first,
   // lanes = number of queues (default 3), seed = which deal, queue (optional) = hand-made lanes [[['g',5],...],...].
-  const LEVELS = [
-    { name: 'Moon', seed: 11, minChunk: 8, maxChunk: 16, cap: 5, slots: 5, art: [
-      '...yyyy...', '..yyyyyy..', '.yyoyyyyy.', '.yyyyyoyy.', '.yyyyyyyy.',
-      '.yoyyyyyy.', '.yyyyyoyy.', '..yyyyyy..', '...yyyy...'] },
-    { name: 'Rocket', seed: 23, minChunk: 5, maxChunk: 12, cap: 5, slots: 5, art: [
-      '....rr....', '...rwwr...', '...wwww...', '..wwccww..', '..wwccww..', '..wwwwww..',
-      '..wwwwww..', '..wwwwww..', '.rwwwwwwr.', 'rrwwwwwwrr', 'rr.oyyo.rr', '...oyyo...', '....oo....'] },
-    { name: 'Ringed planet', seed: 37, minChunk: 2, maxChunk: 5, cap: 4, slots: 4, hardness: 0.85, art: [
-      '.....pppp.....', '...pppppppp...', '..ppmmppppmmp.', '.pppppppmmmpp.', 'yyyppppppppyyy',
-      'yyyyyyyyyyyyyy', '.yyyyyyyyyyyy.', '.ppmmmpppppmp.', '..pppppmmpp...', '...pppppppp...', '.....pppp.....'] },
-    { name: 'Saucer', seed: 41, minChunk: 2, maxChunk: 5, cap: 4, slots: 4, hardness: 0.85, art: [
-      '......cccc......', '.....cwwccc.....', '....cccccccc....', '..pppppppppppp..', '.pmmpmmpmmpmmpp.',
-      'pppppppppppppppp', '.pppppppppppppp.', '...oo..oo..oo...', '..yyy.yyyy.yyy..', '.yyyy.yyyy.yyyy.'] },
-    // Level 5: Asaf's edit (26 Nov): pink, smiling; his knobs (ammo 2-6, hardness 0.7), deal picked by auto-tune for ~50% random win
-    { name: 'Alien', seed: 1917, minChunk: 2, maxChunk: 6, cap: 4, slots: 4, hardness: 0.7, art: [
-      '...mmmmmm...', '..mmmmmmmm..', '.mmmmmmmmmm.', '.mkkmmmmkkm.', 'mkkkkmmkkkkm', 'mkwkkmmkwkkm',
-      'mkkkkmmkkkkm', '.mmmmmmmmmm.', '..mkmmmmkm..', '...mkkkkm...', '....mmmm....', '.....mm.....'] }
-  ];
+  // Levels live in levels.json (shared with the Godot routes). Browser: build.py injects them as window.SF_LEVELS.
+  const LEVELS = typeof module !== 'undefined' && module.exports ? require('./levels.json') : (root.SF_LEVELS || []);
 
   // spacing = min gap between pieces on the belt; launchDelay = hop time from queue to dock
   const CFG = { margin: 1, speed: 8, slots: 5, minSlots: 4, minCap: 4, lanes: 3, spacing: 1.2, maxStep: 0.25, launchDelay: 0.3 };
@@ -358,6 +375,17 @@
     const base = Object.assign({}, normalize(level)); delete base.queue;
     let cur = base, curS = evalL(cur), best = score(curS), evals = 1;
     const tryCand = cand => { evals++; const s = evalL(cand), sc = score(s); return { cand, s, sc }; };
+    // 0) coarse scan: hardness x ammo size, the two knobs that move difficulty most
+    const lockH = locks.hardness, lockA = locks.minChunk || locks.maxChunk;
+    if (!(lockH && lockA)) {
+      const hs = lockH ? [cur.hardness] : [0, 0.3, 0.6, 0.8, 1];
+      const ammo = lockA ? [[cur.minChunk, cur.maxChunk]] : [[cur.minChunk, cur.maxChunk], [Math.max(1, cur.minChunk - 2), cur.minChunk + 1], [1, 3], [cur.maxChunk, cur.maxChunk + 4]];
+      for (const h of hs) for (const [a, b] of ammo) {
+        const r = tryCand(normalize(Object.assign({}, cur, { hardness: h, minChunk: a, maxChunk: b })));
+        if (r.sc < best) { best = r.sc; cur = r.cand; curS = r.s; }
+        yield { evals, maxEvals, best, s: curS, cur };
+      }
+    }
     while (evals < maxEvals && best > 0.04) {
       let winner = null;
       // 1) single-knob steps
