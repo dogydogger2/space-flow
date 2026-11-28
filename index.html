@@ -240,7 +240,7 @@ window.SF_LEVELS = [
       sh.s += d; left -= d;
       if (sh.s >= g.lapLen) {
         const slot = g.slots.indexOf(null);
-        if (slot === -1) { g.status = 'lost'; g.events.push({ type: 'lost', color: sh.color, ammo: sh.ammo }); }
+        if (slot === -1) { g.status = 'lost'; g.lostPiece = { id: sh.id, color: sh.color, ammo: sh.ammo }; g.events.push({ type: 'lost', color: sh.color, ammo: sh.ammo }); }
         else { g.slots[slot] = { id: sh.id, color: sh.color, ammo: sh.ammo }; g.parks++; g.events.push({ type: 'toSlot', id: sh.id, slot, color: sh.color, ammo: sh.ammo }); }
         return true;
       }
@@ -337,6 +337,31 @@ window.SF_LEVELS = [
     if (moved) g.events.push({ type: 'booster', kind: 'unpark' });
     return moved;
   }
+  // ---------- revive (CR-05 fail offer) ----------
+  // After a loss: +1 parking slot and the saucer that had nowhere to go parks in it; play continues.
+  // Bots: hard levels go from ~48% to ~82% random-tapper wins with one revive (a +2-slot revive gave 95%: pay-to-win).
+  // Revive slots may go beyond the normal 7-slot cap, up to REVIVE.maxSlots.
+  const REVIVE = { addSlots: 1, maxSlots: 9, maxPerLevel: 2, prices: [200, 400], adForFirst: true };
+  function revive(g) {
+    if (g.status !== 'lost' || !g.lostPiece || (g.revives || 0) >= REVIVE.maxPerLevel) return false;
+    const add = Math.max(1, Math.min(REVIVE.addSlots, REVIVE.maxSlots - g.slots.length));
+    for (let i = 0; i < add; i++) g.slots.push(null);
+    g.slots[g.slots.indexOf(null)] = g.lostPiece;
+    g.lostPiece = null; g.revives = (g.revives || 0) + 1; g.status = 'playing';
+    g.events.push({ type: 'revive', n: g.revives });
+    return true;
+  }
+
+  // Monetization v1 config (CR-05). Test builds: prices are shown, nothing is charged.
+  const SHOP = [
+    { id: 'pouch', name: 'Coin pouch', coins: 500, usd: 0.99 },
+    { id: 'sack', name: 'Coin sack', coins: 1500, usd: 2.99, tag: '+20%' },
+    { id: 'chest', name: 'Coin chest', coins: 4000, usd: 6.99, tag: 'Best value' },
+    { id: 'starter', name: 'Starter pack', coins: 1000, boosters: 2, usd: 1.99, oneTime: true, fromLevel: 5, tag: 'One-time' },
+    { id: 'noads', name: 'No Ads', noAds: true, usd: 3.99, oneTime: true, tag: 'Ad-free' }
+  ];
+  const ADS = { dailyCap: 10, rewardedSeconds: 5, interstitial: { fromLevel: 8, everyWins: 3, skipAfter: 3 } };
+
   const BOOSTERS = { slot: { price: 100, fn: boosterAddSlot }, sort: { price: 60, fn: boosterSort }, unpark: { price: 120, fn: boosterUnpark } };
 
   // ---------- bots: automatic playtesters (shared by bot_test.js and the in-game editor) ----------
@@ -468,7 +493,7 @@ window.SF_LEVELS = [
     return normalize(L);
   }
 
-  const api = { BOOSTERS, boosterAddSlot, boosterSort, boosterUnpark, COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
+  const api = { REVIVE, revive, SHOP, ADS, BOOSTERS, boosterAddSlot, boosterSort, boosterUnpark, COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
     canLaunch, canLaunchWithPush, dockBlocked, launchFromLane, launchFromSlot, mulberry32, bots, playBot, simulate, difficultyLabel, tune, encodeLevel, decodeLevel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PF = api;
 })(typeof window !== 'undefined' ? window : this);
@@ -486,7 +511,21 @@ window.SF_LEVELS = [
   let levelIndex = Math.min(PF.LEVELS.length - 1, Math.max(0, (parseInt(params.get('level')) || store.get('level', 1)) - 1));
   let coins = store.get('coins', 0), coinShown = coins, muted = store.get('muted', false);
   let vibrate = store.get('vibrate', true), progress = store.get('progress', 0), boosters = store.get('boosters', { slot: 1, sort: 1, unpark: 1 });
-  const saveAll = () => { store.set('coins', coins); store.set('muted', muted); store.set('vibrate', vibrate); store.set('progress', progress); store.set('boosters', boosters); };
+  // CR-05 economy: test purchases, ad placeholders and a ledger (Settings → Monetization stats)
+  const LEDGER0 = { revenue: 0, purchases: 0, rewarded: 0, interstitial: 0, revivesCoins: 0, revivesAd: 0, coinsEarned: 0, coinsSpent: 0, boosterUses: 0, levelsWon: 0, levelsLost: 0 };
+  let ledger = Object.assign({}, LEDGER0, store.get('ledger', {})), owned = store.get('owned', {}), ads = store.get('ads', { d: '', n: 0 }), winsSinceAd = store.get('winsSinceAd', 0);
+  const saveAll = () => { store.set('coins', coins); store.set('muted', muted); store.set('vibrate', vibrate); store.set('progress', progress); store.set('boosters', boosters);
+    store.set('ledger', ledger); store.set('owned', owned); store.set('ads', ads); store.set('winsSinceAd', winsSinceAd); };
+  const today = () => new Date().toISOString().slice(0, 10);
+  const adsLeft = () => PF.ADS.dailyCap - (ads.d === today() ? ads.n : 0);
+  function countAd(kind) { if (ads.d !== today()) ads = { d: today(), n: 0 }; ads.n++; ledger[kind]++; saveAll(); }
+  function spend(n) { coins -= n; ledger.coinsSpent += n; }
+  // Rewarded ad: placeholder screen, reward only when it finishes.
+  function rewarded(onReward) {
+    if (adsLeft() <= 0) { toast('No more ads today'); return false; }
+    paused = true; window.MENU.ad('rewarded', () => { countAd('rewarded'); paused = false; onReward(); }, () => { paused = false; });
+    return true;
+  }
   let g, L, fx, T = 0, custom = null, paused = false;
 
   // ---------- colour helpers ----------
@@ -566,11 +605,19 @@ window.SF_LEVELS = [
     if (fx.panelT >= 0) {
       const pb = panelButtons();
       if (g.status === 'won' && inRect(p, pb.main)) return custom ? openEditor() : collectAndNext(1);
-      if (g.status === 'won' && inRect(p, pb.alt)) { toast('Ads arrive in the monetization stage'); return; }
+      if (g.status === 'won' && inRect(p, pb.alt)) { if (!custom) rewarded(() => collectAndNext(2)); return; }
+      if (g.status === 'lost' && offerOpen()) {
+        const ob = offerButtons(), price = PF.REVIVE.prices[g.revives || 0];
+        if (inRect(p, ob.coins)) { if (coins < price) { window.MENU.shop(`You need ${price - coins} more coins to continue.`); return; } spend(price); ledger.revivesCoins++; return doRevive(); }
+        if (adReviveOk() && inRect(p, ob.ad)) return rewarded(() => { ledger.revivesAd++; doRevive(); });
+        if (inRect(p, ob.no)) { fx.declined = true; ledger.levelsLost++; saveAll(); fx.panelT = 0; }
+        return;
+      }
       if (g.status === 'lost' && inRect(p, pb.main)) return newGame(levelIndex, custom);
       if (g.status === 'lost' && inRect(p, pb.alt)) return window.MENU && window.MENU.home();
       return;
     }
+    if (inRect(p, { x: 300, y: 12, w: 96, h: 42 })) return window.MENU && window.MENU.shop();
     if (inRect(p, editBtn())) return openEditor();
     if (g.status !== 'playing') return;
     for (let i = 0; i < 3; i++) if (inRect(p, boostRect(i))) return useBooster(BOOST_KEYS[i]);
@@ -607,17 +654,28 @@ window.SF_LEVELS = [
   const REFUSE = { slot: 'Already at the 7-slot maximum', sort: 'Every lane front is already playable', unpark: 'No saucer is parked' };
   function useBooster(k) {
     const B = PF.BOOSTERS[k], own = boosters[k] > 0;
-    if (!own && coins < B.price) { sfx.deny(); return toast(`Need ${B.price} coins (you have ${coins})`); }
+    if (!own && coins < B.price) { sfx.deny(); paused = true; return window.MENU.boosterOffer(k, B.price, coins, !fx.freeBoosterUsed && adsLeft() > 0); }
     if (!B.fn(g)) { sfx.deny(); return toast(REFUSE[k]); }
-    if (own) boosters[k]--; else coins -= B.price;
+    if (own) boosters[k]--; else spend(B.price);
+    ledger.boosterUses++;
     saveAll(); fx.boostFlash = { k, t: .5 }; sfx.warp(); buzz(15);
     toast(own ? `${BOOST_LABEL[k]} used` : `${BOOST_LABEL[k]} bought: −${B.price} coins`, true);
   }
+  // free booster from a rewarded ad (once per level)
+  function adBooster(k) { rewarded(() => { fx.freeBoosterUsed = true; if (PF.BOOSTERS[k].fn(g)) { ledger.boosterUses++; saveAll(); fx.boostFlash = { k, t: .5 }; sfx.warp(); toast(`${BOOST_LABEL[k]}: free from ad`, true); } else toast(REFUSE[k]); }); }
+  // revive (CR-05): +1 slot, stranded saucer parks in it
+  const offerOpen = () => g.status === 'lost' && !fx.declined && !custom && (g.revives || 0) < PF.REVIVE.maxPerLevel;
+  const adReviveOk = () => PF.REVIVE.adForFirst && !(g.revives || 0) && adsLeft() > 0;
+  function doRevive() { if (PF.revive(g)) { fx.panelT = -1; fx.endT = 0; saveAll(); sfx.win(); buzz(30); toast('Back in the game: +1 parking slot', true); } }
   function collectAndNext(mult) {
     const [px, py] = [VW / 2, 470];
     for (let k = 0; k < 10; k++) fx.coinsFly.push({ x: px + (Math.random() - .5) * 60, y: py + (Math.random() - .5) * 30, t: -k * .04 });
-    coins += fx.reward * mult; saveAll();
-    setTimeout(() => levelIndex + 1 < PF.LEVELS.length ? newGame(levelIndex + 1) : window.MENU && window.MENU.home(), 650);
+    coins += fx.reward * mult; ledger.coinsEarned += fx.reward * mult; ledger.levelsWon++;
+    const I = PF.ADS.interstitial, showAd = !owned.noads && levelIndex + 1 >= I.fromLevel && ++winsSinceAd >= I.everyWins;
+    if (showAd) winsSinceAd = 0;
+    saveAll();
+    const next = () => levelIndex + 1 < PF.LEVELS.length ? newGame(levelIndex + 1) : window.MENU && window.MENU.home();
+    setTimeout(() => { if (showAd) { paused = true; window.MENU.ad('interstitial', () => { countAd('interstitial'); paused = false; next(); }, () => { paused = false; next(); }); } else next(); }, 650);
     fx.panelT = -2;
   }
 
@@ -712,8 +770,9 @@ window.SF_LEVELS = [
     rr(VW / 2 - 75, 16, 150, 34, 17); ctx.fillStyle = '#3D8BFF'; ctx.fill(); ctx.strokeStyle = '#9CC3FF'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.font = `800 14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(custom ? 'Test level' : `Level ${levelIndex + 1}`, VW / 2, 27); ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = '#DCEAFF'; ctx.fillText(g.name, VW / 2, 41);
-    rr(310, 16, 78, 34, 17); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
-    coinIcon(327, 33, 10); ctx.fillStyle = '#fff'; ctx.font = `800 15px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText(Math.round(coinShown), 342, 34);
+    rr(304, 16, 84, 34, 17); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+    ctx.fillStyle = '#3DDC84'; ctx.beginPath(); ctx.arc(377, 33, 10, 0, 7); ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 16px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+', 377, 34);
+    coinIcon(321, 33, 10); ctx.fillStyle = '#fff'; ctx.font = `800 15px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText(Math.round(coinShown), 335, 34);
     rr(16, 62, VW - 32, 6, 3); ctx.fillStyle = 'rgba(255,255,255,.1)'; ctx.fill();
     rr(16, 62, (VW - 32) * (1 - g.remaining / g.total), 6, 3); ctx.fillStyle = '#3DDC84'; ctx.fill();
 
@@ -826,10 +885,31 @@ window.SF_LEVELS = [
       ctx.globalAlpha = Math.min(1, t.t * 3); ctx.font = `600 13px ${FONT}`; const w = ctx.measureText(t.msg).width + 28;
       rr(VW / 2 - w / 2, L.slotY - 82, w, 28, 14); ctx.fillStyle = t.ok ? '#1FA866' : '#FF4D6D'; ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t.msg, VW / 2, L.slotY - 67); ctx.globalAlpha = 1;
     }
-    if (fx.panelT >= 0) drawPanel();
+    if (fx.panelT >= 0) offerOpen() ? drawOffer() : drawPanel();
     for (const c of fx.coinsFly) { if (c.t < 0) continue; const k = ease.inOut(Math.min(1, c.t / .55)); coinIcon(c.x + (327 - c.x) * k, c.y + (33 - c.y) * k - Math.sin(Math.PI * k) * 60, 9); }
   }
 
+  function offerButtons() { return { coins: { x: 70, y: 420, w: 260, h: 54 }, ad: { x: 70, y: 484, w: 260, h: 50 }, no: { x: 120, y: 544, w: 160, h: 36 } }; }
+  function drawOffer() {
+    const k = Math.min(1, fx.panelT / .45), s = ease.back(k), price = PF.REVIVE.prices[g.revives || 0], ob = offerButtons(), afford = coins >= price;
+    ctx.fillStyle = `rgba(5,6,20,${.72 * Math.min(1, fx.panelT * 3)})`; ctx.fillRect(0, 0, VW, VH);
+    ctx.save(); ctx.translate(VW / 2, 440); ctx.scale(s, s); ctx.translate(-VW / 2, -440);
+    rr(50, 270, 300, 330, 24); ctx.fillStyle = '#B8324F'; ctx.fill(); ctx.strokeStyle = '#FF9AB0'; ctx.lineWidth = 3; ctx.stroke();
+    rr(70, 290, 260, 50, 14); ctx.fillStyle = '#7E1F35'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `900 22px ${FONT}`; ctx.fillText('OUT OF SPACE!', VW / 2, 315);
+    ctx.font = `700 16px ${FONT}`; ctx.fillText('Keep going with 1 more parking slot?', VW / 2, 364);
+    ctx.font = `500 13px ${FONT}`; ctx.fillStyle = '#FFE3EA'; ctx.fillText(`${g.total - g.remaining}/${g.total} cubes cleared`, VW / 2, 390);
+    const pulse = 1 + Math.sin(T * 5) * .025;
+    ctx.save(); ctx.translate(VW / 2, ob.coins.y + ob.coins.h / 2); ctx.scale(pulse, pulse); ctx.translate(-VW / 2, -(ob.coins.y + ob.coins.h / 2));
+    rr(ob.coins.x, ob.coins.y, ob.coins.w, ob.coins.h, 16); ctx.fillStyle = '#3DDC84'; ctx.fill();
+    ctx.fillStyle = '#0D4A2A'; ctx.font = `900 19px ${FONT}`; ctx.fillText('Continue', VW / 2 - 38, ob.coins.y + 28);
+    coinIcon(VW / 2 + 40, ob.coins.y + 27, 10); ctx.textAlign = 'left'; ctx.fillText(price, VW / 2 + 55, ob.coins.y + 28); ctx.textAlign = 'center';
+    ctx.restore();
+    if (!afford) { ctx.font = `600 11.5px ${FONT}`; ctx.fillStyle = '#FFE3EA'; ctx.fillText(`you have ${coins} · tap to get coins`, VW / 2, ob.coins.y + ob.coins.h + 8); }
+    if (adReviveOk()) { rr(ob.ad.x, ob.ad.y + 6, ob.ad.w, ob.ad.h - 6, 14); ctx.fillStyle = '#FF8A3D'; ctx.fill(); ctx.fillStyle = '#5A2500'; ctx.font = `900 16px ${FONT}`; ctx.fillText('▶  Watch ad: continue free', VW / 2, ob.ad.y + 28); }
+    ctx.fillStyle = '#FFE3EA'; ctx.font = `600 14px ${FONT}`; ctx.fillText('No thanks', VW / 2, ob.no.y + 18);
+    ctx.restore();
+  }
   function panelButtons() { return { main: { x: VW / 2 - 130, y: 520, w: 124, h: 50 }, alt: { x: VW / 2 + 6, y: 520, w: 124, h: 50 } }; }
   function drawPanel() {
     const k = Math.min(1, fx.panelT / .45), s = ease.back(k), won = g.status === 'won';
@@ -894,7 +974,12 @@ window.SF_LEVELS = [
       if (e.type === 'won') { if (!custom && levelIndex >= progress) { progress = levelIndex + 1; saveAll(); } fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = 20 + levelIndex * 10; fx.shake = .4;
         const [cx, cy] = toScreen(g.W / 2, g.H / 2);
         for (let j = 0; j < 60; j++) { const a = Math.random() * 6.28, v = 80 + Math.random() * 260; fx.confetti.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, s: 4 + Math.random() * 5, rot: 0, vr: (Math.random() - .5) * 8, life: 2.4, col: Object.values(COLORS)[j % 7] }); } }
-      if (e.type === 'lost') { fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
+      if (e.type === 'revive') {
+        const si = g.slots.length - 1, sl = g.slots[si];
+        if (sl) { const [x, y] = dockPos(), r = slotRect(si); fx.hiddenSlot[sl.id] = true;
+          fx.flights.push({ id: sl.id, color: sl.color, ammo: sl.ammo, x0: x, y0: y, x1: r.x + r.w / 2, y1: r.y + r.h / 2 + 3, s0: L.cs * 1.85, s1: 40, t: 0, dur: .45, arc: 50, toSlot: true }); }
+      }
+      if (e.type === 'lost') { if (custom || (g.revives || 0) >= PF.REVIVE.maxPerLevel) { ledger.levelsLost++; saveAll(); } fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
     }
     g.events.length = 0;
   }
@@ -945,7 +1030,15 @@ window.SF_LEVELS = [
     restart() { newGame(levelIndex, custom); paused = false; },
     state: () => ({ coins, progress, boosters: { ...boosters }, muted, vibrate, levelIndex, custom: !!custom, name: g.name, total: PF.LEVELS.length }),
     set(k, v) { if (k === 'muted') muted = v; if (k === 'vibrate') vibrate = v; if (k === 'progress') progress = v; saveAll(); },
-    resetProgress() { coins = 0; coinShown = 0; progress = 0; boosters = { slot: 1, sort: 1, unpark: 1 }; saveAll(); },
+    resetProgress() { coins = 0; coinShown = 0; progress = 0; boosters = { slot: 1, sort: 1, unpark: 1 }; ledger = Object.assign({}, LEDGER0); owned = {}; ads = { d: '', n: 0 }; winsSinceAd = 0; saveAll(); },
+    econ: () => ({ coins, owned: { ...owned }, ledger: { ...ledger }, adsLeft: adsLeft(), progress }),
+    // test purchase: grants the item, logs test revenue (no real charge)
+    buy(id) { const it = PF.SHOP.find(x => x.id === id); if (!it || (it.oneTime && owned[id])) return false;
+      if (it.coins) { coins += it.coins; ledger.coinsEarned += it.coins; }
+      if (it.boosters) for (const k of BOOST_KEYS) boosters[k] += it.boosters;
+      if (it.oneTime) owned[id] = true;
+      ledger.revenue = Math.round((ledger.revenue + it.usd) * 100) / 100; ledger.purchases++; saveAll(); sfx.win(); return true; },
+    adBooster(k) { adBooster(k); },
     play(level) { newGame(levelIndex, level); paused = false; },
     resume() { paused = false; },
     pause() { paused = true; },
@@ -1370,6 +1463,19 @@ window.SF_LEVELS = [
   #mn textarea { width: 100%; height: 96px; font-size: 16px; border-radius: 12px; padding: 8px; border: 0; -webkit-user-select: text; user-select: text; }
   #mn .err { color: #FF9AB0; text-align: center; font-size: 14px; min-height: 18px; }
   #mn .row { display: flex; gap: 10px; } #mn .row button { flex: 1; }
+  #mn .shop { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 58vh; }
+  #mn .item { display: flex; align-items: center; gap: 12px; background: #141A3F; border: 1px solid #343C7A; border-radius: 16px; padding: 10px 12px; }
+  #mn .item .ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; flex: none; background: #2A3170; }
+  #mn .item b { display: block; font-size: 16px; } #mn .item small { color: #9AA4D8; font-size: 12.5px; }
+  #mn .item .tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 99px; background: #FFD23F; color: #4A3500; margin-left: 4px; vertical-align: 1px; }
+  #mn .item button { margin-left: auto; min-height: 44px; font-size: 16px; padding: 4px 14px; background: #3DDC84; color: #0D4A2A; flex: none; }
+  #mn .note { background: #3A2A10; color: #FFD23F; border-radius: 12px; padding: 8px 10px; font-size: 14px; text-align: center; }
+  #mn .test { text-align: center; color: #FF9AB0; font-size: 12.5px; }
+  #mn .ad { text-align: center; padding: 20px 6px; border: 2px dashed #5A66B0; border-radius: 16px; }
+  #mn .ad .big { font-size: 46px; font-weight: 900; color: #FFD23F; }
+  #mn .stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 15px; }
+  #mn .stats b { text-align: right; font-variant-numeric: tabular-nums; }
+  #mn .stats .h { grid-column: 1 / -1; color: #9AA4D8; font-size: 13px; margin-top: 6px; }
 </style>
 <div id="mn" hidden role="dialog" aria-modal="true"><div class="card" id="mnCard"></div></div>
 <script>
@@ -1387,9 +1493,9 @@ window.SF_LEVELS = [
     open(`<h1 class="logo">SPACE FLOW</h1><div class="sub">Test build</div><div class="coins"><i></i>${s.coins} coins</div>
       <button class="go" id="mPlay">Play · Level ${nxt + 1}</button>
       <button class="blue" id="mMap">Level map</button>
-      <button class="purple" id="mLoad">Load level code</button>
+      <div class="row"><button class="purple" id="mShop" style="font-size:17px">Shop</button><button class="purple" id="mLoad" style="font-size:17px">Level code</button></div>
       <button class="quiet" id="mSet">Settings</button>`);
-    bind({ mPlay: () => { close(); window.SF.start(nxt); }, mMap: () => { cameFrom = 'home'; map(); }, mLoad: () => { cameFrom = 'home'; load(); }, mSet: () => { cameFrom = 'home'; settings(); } });
+    bind({ mShop: () => { cameFrom = 'home'; shop(); }, mPlay: () => { close(); window.SF.start(nxt); }, mMap: () => { cameFrom = 'home'; map(); }, mLoad: () => { cameFrom = 'home'; load(); }, mSet: () => { cameFrom = 'home'; settings(); } });
     document.getElementById('mPlay').focus();
   }
   function pause() {
@@ -1424,10 +1530,12 @@ window.SF_LEVELS = [
       <button class="blue" id="mSnd">Sound: ${s.muted ? 'off' : 'on'}</button>
       <button class="blue" id="mVib">Vibration: ${s.vibrate ? 'on' : 'off'}</button>
       <button class="danger${resetArmed ? ' armed' : ''}" id="mReset">${resetArmed ? 'Tap again to reset everything' : 'Reset progress'}</button>
+      <button class="quiet" id="mStats">Monetization stats</button>
       <button class="quiet" id="mUnlock">Unlock all levels (testing)</button>
       <button class="quiet" id="mBack">Back</button>`);
     bind({ mSnd: () => { window.SF.set('muted', !s.muted); settings(); }, mVib: () => { window.SF.set('vibrate', !s.vibrate); settings(); },
       mReset: () => { if (resetArmed) { resetArmed = false; window.SF.resetProgress(); home(); } else { resetArmed = true; settings(); } },
+      mStats: () => stats(),
       mUnlock: () => { window.SF.set('progress', Math.max(s.progress, s.total - 1)); const b = document.getElementById('mUnlock'); b.textContent = 'All levels unlocked'; b.disabled = true; },
       mBack: () => { resetArmed = false; cameFrom === 'pause' ? pause() : home(); } });
   }
@@ -1438,7 +1546,70 @@ window.SF_LEVELS = [
     bind({ mGo: () => { let lv; try { lv = PF.decodeLevel(document.getElementById('mCode').value); } catch (e) { return load("That code didn't work. Copy the whole code, starting with SF1:"); } close(); window.SF.play(lv); },
       mBack: () => cameFrom === 'pause' ? pause() : home() });
   }
-  window.MENU = { home, pause, map, settings, load, close };
+  // ---------- CR-05 monetization screens (test builds: no real money, ads are placeholders) ----------
+  const ICON = { pouch: '🪙', sack: '💰', chest: '🧰', starter: '🚀', noads: '🚫' };
+  let backTo = null; // where the shop returns: null = resume the game
+  function shop(note = '', returnFn = null) {
+    // returnFn: 'game' = back to the paused game; a screen function; or work it out from where we came from
+    backTo = returnFn === 'game' ? null : returnFn || (cameFrom === 'home' && !root.hidden ? home : null);
+    if (cameFrom === 'game') cameFrom = 'home';
+    const e = window.SF.econ();
+    const items = PF.SHOP.filter(it => !(it.fromLevel && e.progress < it.fromLevel - 1 && !e.owned[it.id])).map(it => {
+      const have = it.oneTime && e.owned[it.id];
+      const what = it.coins ? `${it.coins.toLocaleString()} coins${it.boosters ? ` + ${it.boosters} of each booster` : ''}` : 'No interstitial ads (rewarded stay)';
+      return `<div class="item"><span class="ic">${ICON[it.id]}</span><div><b>${esc(it.name)}${it.tag ? `<span class="tag">${esc(it.tag)}</span>` : ''}</b><small>${what}</small></div>
+        <button data-buy="${it.id}" ${have ? 'disabled' : ''}>${have ? 'Owned' : '$' + it.usd.toFixed(2)}</button></div>`;
+    }).join('');
+    open(`<h1>Shop</h1><div class="coins"><i></i>${e.coins} coins</div>${note ? `<div class="note">${esc(note)}</div>` : ''}
+      <div class="shop" id="mItems">${items}</div><div class="test">Test build: purchases are free and not charged</div>
+      <button class="quiet" id="mBack">${backTo ? 'Back' : 'Back to game'}</button>`);
+    document.getElementById('mItems').onclick = ev => { const b = ev.target.closest('[data-buy]'); if (b && !b.disabled) confirmBuy(b.dataset.buy, note); };
+    bind({ mBack: leaveShop });
+  }
+  function leaveShop() { if (backTo) backTo(); else { close(); window.SF.resume(); } }
+  function confirmBuy(id, note) {
+    const it = PF.SHOP.find(x => x.id === id), ret = backTo || 'game';
+    open(`<h1>Test purchase</h1><div class="sub">${esc(it.name)} · $${it.usd.toFixed(2)}</div>
+      <div class="note">This is a test build. Nothing is charged; the item is just added.</div>
+      <div class="row"><button class="go" id="mOk" style="min-height:54px;font-size:19px">Buy (test)</button><button class="quiet" id="mNo">Cancel</button></div>`);
+    bind({ mOk: () => { window.SF.buy(id); shop('', ret); toastIn(`${it.name} added`); }, mNo: () => shop(note, ret) });
+  }
+  function toastIn(msg) { const d = document.createElement('div'); d.className = 'note'; d.textContent = msg; d.style.background = '#1FA866'; d.style.color = '#fff'; card.insertBefore(d, card.children[1] || null); setTimeout(() => d.remove(), 1500); }
+  // Ad placeholder: rewarded = must watch 5 s; interstitial = skippable after 3 s.
+  function ad(kind, onDone, onCancel) {
+    const total = kind === 'rewarded' ? PF.ADS.rewardedSeconds : PF.ADS.interstitial.skipAfter;
+    let t = total;
+    open(`<div class="ad"><div class="sub">${kind === 'rewarded' ? 'Rewarded ad' : 'Ad break'} · placeholder</div><div class="big" id="mT">${t}</div>
+      <div class="sub">A real ad network plugs in here in the store build.</div></div>
+      <button class="go" id="mDone" disabled>${kind === 'rewarded' ? 'Get reward' : 'Skip'} (${t})</button>
+      ${kind === 'rewarded' ? '<button class="quiet" id="mStop">Close (no reward)</button>' : ''}`);
+    const done = document.getElementById('mDone'), timer = setInterval(() => {
+      t--; document.getElementById('mT').textContent = Math.max(0, t);
+      done.textContent = `${kind === 'rewarded' ? 'Get reward' : 'Skip'}${t > 0 ? ` (${t})` : ''}`;
+      if (t <= 0) { clearInterval(timer); done.disabled = false; document.getElementById('mT').textContent = '✓'; }
+    }, 1000);
+    bind({ mDone: () => { clearInterval(timer); close(); onDone(); }, mStop: () => { clearInterval(timer); close(); onCancel && onCancel(); } });
+  }
+  function boosterOffer(k, price, coins, adOk) {
+    cameFrom = 'game';
+    const name = { slot: '+1 Slot', sort: 'Sort', unpark: 'Unpark' }[k];
+    open(`<h1>${name}</h1><div class="sub">Costs ${price} coins · you have ${coins}</div>
+      ${adOk ? `<button class="go" id="mAd" style="font-size:19px">▶ Watch ad: use it free</button>` : '<div class="sub">Free booster from an ad: used for this level</div>'}
+      <button class="purple" id="mShop">Get coins</button><button class="quiet" id="mNo">Not now</button>`);
+    bind({ mAd: () => { close(); window.SF.resume(); window.SF.adBooster(k); }, mShop: () => shop(`${name} costs ${price} coins.`), mNo: () => { close(); window.SF.resume(); } });
+  }
+  function stats() {
+    const { ledger: L, adsLeft, owned } = window.SF.econ(), wl = L.levelsWon + L.levelsLost;
+    const row = (k, v) => `<span>${k}</span><b>${v}</b>`;
+    open(`<h1>Monetization stats</h1><div class="sub">This phone only · test money</div><div class="stats">
+      <span class="h">Revenue</span>${row('Test revenue', '$' + L.revenue.toFixed(2))}${row('Purchases', L.purchases)}${row('No Ads owned', owned.noads ? 'yes' : 'no')}
+      <span class="h">Ads</span>${row('Rewarded watched', L.rewarded)}${row('Interstitials shown', L.interstitial)}${row('Ads left today', adsLeft)}
+      <span class="h">Fail offer</span>${row('Revives with coins', L.revivesCoins)}${row('Revives with ads', L.revivesAd)}${row('Final losses', L.levelsLost)}${row('Revive take-rate', wl ? Math.round(100 * (L.revivesCoins + L.revivesAd) / Math.max(1, L.revivesCoins + L.revivesAd + L.levelsLost)) + '%' : '–')}
+      <span class="h">Coins</span>${row('Earned (incl. purchases)', L.coinsEarned)}${row('Spent', L.coinsSpent)}${row('Booster uses', L.boosterUses)}${row('Levels won', L.levelsWon)}
+      </div><button class="quiet" id="mBack">Back</button>`);
+    bind({ mBack: settings });
+  }
+  window.MENU = { home, pause, map, settings, load, close, shop, ad, boosterOffer, stats };
   // first screen: Home (skipped when opening the editor or a direct ?level= link)
   if (location.hash !== '#editor' && !new URLSearchParams(location.search).get('level')) setTimeout(home, 0);
 }
