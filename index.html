@@ -308,6 +308,37 @@ window.SF_LEVELS = [
     if (g.remaining === 0 && g.status === 'playing') { g.status = 'won'; g.events.push({ type: 'won' }); }
   }
 
+  // ---------- boosters (CR-03, same logic as Godot rules.gd) ----------
+  // +1 Slot: one extra parking slot for this level (max 7).
+  function boosterAddSlot(g) {
+    if (g.status !== 'playing' || g.slots.length >= LIMITS.slots[1]) return false;
+    g.slots.push(null); g.events.push({ type: 'booster', kind: 'slot' }); return true;
+  }
+  // Sort: in every lane, bring forward the first piece whose colour can be hit right now.
+  function boosterSort(g) {
+    if (g.status !== 'playing') return false;
+    const ex = exposedColors(g); let changed = false;
+    for (const lane of g.lanes) {
+      if (!lane.length || ex.has(lane[0].color)) continue;
+      for (let i = 1; i < lane.length; i++) if (ex.has(lane[i].color)) { lane.unshift(lane.splice(i, 1)[0]); changed = true; break; }
+    }
+    if (changed) g.events.push({ type: 'booster', kind: 'sort' });
+    return changed;
+  }
+  // Unpark: every parked saucer goes back to the front of the shortest lane.
+  function boosterUnpark(g) {
+    if (g.status !== 'playing') return false;
+    let moved = false;
+    for (let i = 0; i < g.slots.length; i++) {
+      if (!g.slots[i]) continue;
+      let best = 0; for (let li = 0; li < g.lanes.length; li++) if (g.lanes[li].length < g.lanes[best].length) best = li;
+      g.lanes[best].unshift(g.slots[i]); g.slots[i] = null; moved = true;
+    }
+    if (moved) g.events.push({ type: 'booster', kind: 'unpark' });
+    return moved;
+  }
+  const BOOSTERS = { slot: { price: 100, fn: boosterAddSlot }, sort: { price: 60, fn: boosterSort }, unpark: { price: 120, fn: boosterUnpark } };
+
   // ---------- bots: automatic playtesters (shared by bot_test.js and the in-game editor) ----------
   const bots = {
     // "sensible player": launches pieces whose color is reachable now, relaunches parked pieces when useful
@@ -437,7 +468,7 @@ window.SF_LEVELS = [
     return normalize(L);
   }
 
-  const api = { COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
+  const api = { BOOSTERS, boosterAddSlot, boosterSort, boosterUnpark, COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
     canLaunch, canLaunchWithPush, dockBlocked, launchFromLane, launchFromSlot, mulberry32, bots, playBot, simulate, difficultyLabel, tune, encodeLevel, decodeLevel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PF = api;
 })(typeof window !== 'undefined' ? window : this);
@@ -454,6 +485,8 @@ window.SF_LEVELS = [
   const params = new URLSearchParams(location.search);
   let levelIndex = Math.min(PF.LEVELS.length - 1, Math.max(0, (parseInt(params.get('level')) || store.get('level', 1)) - 1));
   let coins = store.get('coins', 0), coinShown = coins, muted = store.get('muted', false);
+  let vibrate = store.get('vibrate', true), progress = store.get('progress', 0), boosters = store.get('boosters', { slot: 1, sort: 1, unpark: 1 });
+  const saveAll = () => { store.set('coins', coins); store.set('muted', muted); store.set('vibrate', vibrate); store.set('progress', progress); store.set('boosters', boosters); };
   let g, L, fx, T = 0, custom = null, paused = false;
 
   // ---------- colour helpers ----------
@@ -491,7 +524,7 @@ window.SF_LEVELS = [
     win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .22, 'triangle', .12, i * .11)),
     lose: () => [392, 330, 262].forEach((f, i) => tone(f, f * .97, .25, 'triangle', .1, i * .14))
   };
-  const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+  const buzz = ms => { if (!vibrate) return; try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
 
   // ---------- level setup ----------
   // custom = a level object coming from the editor (test play); null = built-in level i
@@ -508,15 +541,18 @@ window.SF_LEVELS = [
     L = { cs, bx: VW / 2 - g.W * cs / 2, by: top + (m + .5) * cs + (maxDim - g.H) * cs / 2 };
     L.trackBottom = top + (maxDim + 2 * m + 1) * cs;
     L.slotY = L.trackBottom + 64;
-    L.laneY = L.slotY + 88;
+    L.laneY = L.slotY + 84;
     cubeCache = {};
     window.game = g;
   }
   const toScreen = (x, y) => [L.bx + x * L.cs, L.by + y * L.cs];
-  function slotRect(i) { const n = g.slots.length, w = 54, gap = 10, x0 = VW / 2 - (n * w + (n - 1) * gap) / 2; return { x: x0 + i * (w + gap), y: L.slotY - 27, w, h: 54 }; }
+  function slotRect(i) { const n = g.slots.length, gap = n > 5 ? 7 : 10, w = Math.min(54, Math.floor((VW - 24 - (n - 1) * gap) / n)), x0 = VW / 2 - (n * w + (n - 1) * gap) / 2; return { x: x0 + i * (w + gap), y: L.slotY - 27, w, h: 54 }; }
   const laneX = i => VW / 2 + (i - (g.lanes.length - 1) / 2) * 104;
   const dockPos = () => toScreen(-CFG.margin, g.H + CFG.margin);
-  const BTN = { sound: { x: 12, y: 16, w: 40, h: 34 }, prev: { x: 60, y: 16, w: 30, h: 34 }, next: { x: 224, y: 16, w: 30, h: 34 }, retry: { x: 262, y: 16, w: 40, h: 34 } };
+  const BTN = { pause: { x: 12, y: 16, w: 44, h: 34 } };
+  // booster bar along the bottom (CR-03)
+  const BOOST_KEYS = ['slot', 'sort', 'unpark'], BOOST_LABEL = { slot: '+1 Slot', sort: 'Sort', unpark: 'Unpark' };
+  const boostRect = i => ({ x: 16 + i * 126, y: VH - 58, w: 116, h: 46 });
   const editBtn = () => ({ x: VW - 100, y: L.slotY - 52, w: 84, h: 24 });
   function openEditor() { paused = true; window.EDITOR && window.EDITOR.open(custom || PF.LEVELS[levelIndex]); }
   const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
@@ -526,19 +562,18 @@ window.SF_LEVELS = [
     e.preventDefault(); audio();
     const b = cv.getBoundingClientRect(), p = { x: (e.clientX - b.left) / scale, y: (e.clientY - b.top) / scale };
     if (paused) return;
-    if (inRect(p, BTN.sound)) { muted = !muted; store.set('muted', muted); return; }
+    if (inRect(p, BTN.pause) && fx.panelT < 0) return window.MENU && window.MENU.pause();
     if (fx.panelT >= 0) {
       const pb = panelButtons();
       if (g.status === 'won' && inRect(p, pb.main)) return custom ? openEditor() : collectAndNext(1);
       if (g.status === 'won' && inRect(p, pb.alt)) { toast('Ads arrive in the monetization stage'); return; }
-      if (g.status === 'lost' && inRect(p, { x: VW / 2 - 90, y: pb.main.y, w: 180, h: 50 })) return newGame(levelIndex, custom);
+      if (g.status === 'lost' && inRect(p, pb.main)) return newGame(levelIndex, custom);
+      if (g.status === 'lost' && inRect(p, pb.alt)) return window.MENU && window.MENU.home();
       return;
     }
     if (inRect(p, editBtn())) return openEditor();
     if (g.status !== 'playing') return;
-    if (inRect(p, BTN.retry)) return newGame(levelIndex, custom);
-    if (inRect(p, BTN.prev)) return newGame((levelIndex + PF.LEVELS.length - 1) % PF.LEVELS.length);
-    if (inRect(p, BTN.next)) return newGame((levelIndex + 1) % PF.LEVELS.length);
+    for (let i = 0; i < 3; i++) if (inRect(p, boostRect(i))) return useBooster(BOOST_KEYS[i]);
     for (let i = 0; i < g.slots.length; i++) {
       const s = g.slots[i];
       if (s && !fx.hiddenSlot[s.id] && inRect(p, slotRect(i))) {
@@ -567,12 +602,22 @@ window.SF_LEVELS = [
     fx.laneShake[key] = .3; sfx.deny();
     toast(`Belt full (${g.cap}/${g.cap}): wait for a saucer to leave`);
   }
-  function toast(msg) { fx.toasts = [{ msg, t: 1.3 }]; }
+  function toast(msg, ok) { fx.toasts = [{ msg, t: 1.3, ok }]; }
+  // Own one → free. Otherwise buy with coins. Refused boosters cost nothing.
+  const REFUSE = { slot: 'Already at the 7-slot maximum', sort: 'Every lane front is already playable', unpark: 'No saucer is parked' };
+  function useBooster(k) {
+    const B = PF.BOOSTERS[k], own = boosters[k] > 0;
+    if (!own && coins < B.price) { sfx.deny(); return toast(`Need ${B.price} coins (you have ${coins})`); }
+    if (!B.fn(g)) { sfx.deny(); return toast(REFUSE[k]); }
+    if (own) boosters[k]--; else coins -= B.price;
+    saveAll(); fx.boostFlash = { k, t: .5 }; sfx.warp(); buzz(15);
+    toast(own ? `${BOOST_LABEL[k]} used` : `${BOOST_LABEL[k]} bought: −${B.price} coins`, true);
+  }
   function collectAndNext(mult) {
     const [px, py] = [VW / 2, 470];
     for (let k = 0; k < 10; k++) fx.coinsFly.push({ x: px + (Math.random() - .5) * 60, y: py + (Math.random() - .5) * 30, t: -k * .04 });
-    coins += fx.reward * mult; store.set('coins', coins);
-    setTimeout(() => newGame((levelIndex + 1) % PF.LEVELS.length), 650);
+    coins += fx.reward * mult; saveAll();
+    setTimeout(() => levelIndex + 1 < PF.LEVELS.length ? newGame(levelIndex + 1) : window.MENU && window.MENU.home(), 650);
     fx.panelT = -2;
   }
 
@@ -663,10 +708,10 @@ window.SF_LEVELS = [
     const cs = L.cs, m = CFG.margin;
 
     // HUD
-    hudButton(BTN.sound, muted ? '🔇' : '🔊'); hudButton(BTN.prev, '‹'); hudButton(BTN.next, '›'); hudButton(BTN.retry, '↻');
-    rr(96, 16, 122, 34, 17); ctx.fillStyle = '#3D8BFF'; ctx.fill(); ctx.strokeStyle = '#9CC3FF'; ctx.lineWidth = 1.5; ctx.stroke();
+    hudButton(BTN.pause, '❚❚');
+    rr(VW / 2 - 75, 16, 150, 34, 17); ctx.fillStyle = '#3D8BFF'; ctx.fill(); ctx.strokeStyle = '#9CC3FF'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.font = `800 14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(custom ? 'Test level' : `Level ${levelIndex + 1}`, 157, 27); ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = '#DCEAFF'; ctx.fillText(g.name, 157, 41);
+    ctx.fillText(custom ? 'Test level' : `Level ${levelIndex + 1}`, VW / 2, 27); ctx.font = `500 10.5px ${FONT}`; ctx.fillStyle = '#DCEAFF'; ctx.fillText(g.name, VW / 2, 41);
     rr(310, 16, 78, 34, 17); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
     coinIcon(327, 33, 10); ctx.fillStyle = '#fff'; ctx.font = `800 15px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText(Math.round(coinShown), 342, 34);
     rr(16, 62, VW - 32, 6, 3); ctx.fillStyle = 'rgba(255,255,255,.1)'; ctx.fill();
@@ -746,13 +791,22 @@ window.SF_LEVELS = [
     const can = PF.canLaunchWithPush(g);
     for (let i = 0; i < g.lanes.length; i++) {
       const lane = g.lanes[i], x = laneX(i), off = fx.laneOff[i], shk = fx.laneShake['l' + i] ? Math.sin(T * 60) * fx.laneShake['l' + i] * 10 : 0;
-      rr(x - 38, L.laneY - 36, 76, 4 * 50 + 22, 18); ctx.fillStyle = 'rgba(255,255,255,.04)'; ctx.fill();
+      rr(x - 38, L.laneY - 36, 76, Math.min(4 * 50 + 22, VH - 70 - (L.laneY - 36)), 18); ctx.fillStyle = 'rgba(255,255,255,.04)'; ctx.fill();
       for (let k = Math.min(3, lane.length - 1); k >= 0; k--) {
         const s = lane[k], front = k === 0, y = L.laneY + k * 50 + off;
         const bob = front && can ? Math.sin(T * 4 + i) * 2 : 0;
         saucer(x + (front ? shk : 0), y + bob, front ? 50 : 40, s.color, s.ammo, { alpha: front ? 1 : .55, small: !front, seed: s.id });
       }
       if (lane.length > 4) { ctx.fillStyle = '#8A93C6'; ctx.font = `500 12px ${FONT}`; ctx.fillText(`+${lane.length - 4}`, x, L.laneY + 4 * 50 - 4); }
+    }
+
+    // booster bar
+    for (let i = 0; i < 3; i++) {
+      const k = BOOST_KEYS[i], r = boostRect(i), own = boosters[k], fl = fx.boostFlash && fx.boostFlash.k === k ? fx.boostFlash.t : 0;
+      rr(r.x, r.y, r.w, r.h, 14); ctx.fillStyle = fl > 0 ? `rgba(46,230,230,${.25 + fl})` : '#232A62'; ctx.fill(); ctx.strokeStyle = '#4A55A0'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `800 14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(BOOST_LABEL[k], r.x + r.w / 2, r.y + 16);
+      if (own > 0) { ctx.font = `700 11.5px ${FONT}`; ctx.fillStyle = '#3DDC84'; ctx.fillText(`own ×${own}`, r.x + r.w / 2, r.y + 33); }
+      else { coinIcon(r.x + r.w / 2 - 18, r.y + 33, 6); ctx.font = `700 11.5px ${FONT}`; ctx.fillStyle = coins >= PF.BOOSTERS[k].price ? '#FFD23F' : '#8A93C6'; ctx.textAlign = 'left'; ctx.fillText(PF.BOOSTERS[k].price, r.x + r.w / 2 - 9, r.y + 34); }
     }
 
     // flights (lane -> dock, belt -> slot)
@@ -770,7 +824,7 @@ window.SF_LEVELS = [
     // toasts
     for (const t of fx.toasts) {
       ctx.globalAlpha = Math.min(1, t.t * 3); ctx.font = `600 13px ${FONT}`; const w = ctx.measureText(t.msg).width + 28;
-      rr(VW / 2 - w / 2, L.slotY - 82, w, 28, 14); ctx.fillStyle = '#FF4D6D'; ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t.msg, VW / 2, L.slotY - 67); ctx.globalAlpha = 1;
+      rr(VW / 2 - w / 2, L.slotY - 82, w, 28, 14); ctx.fillStyle = t.ok ? '#1FA866' : '#FF4D6D'; ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t.msg, VW / 2, L.slotY - 67); ctx.globalAlpha = 1;
     }
     if (fx.panelT >= 0) drawPanel();
     for (const c of fx.coinsFly) { if (c.t < 0) continue; const k = ease.inOut(Math.min(1, c.t / .55)); coinIcon(c.x + (327 - c.x) * k, c.y + (33 - c.y) * k - Math.sin(Math.PI * k) * 60, 9); }
@@ -802,12 +856,13 @@ window.SF_LEVELS = [
       rr(b.main.x, b.main.y, b.main.w, b.main.h, 14); ctx.fillStyle = '#3DDC84'; ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 17px ${FONT}`; ctx.fillText(custom ? 'Editor' : 'Continue', b.main.x + b.main.w / 2, b.main.y + 26);
       rr(b.alt.x, b.alt.y, b.alt.w, b.alt.h, 14); ctx.fillStyle = '#FF8A3D'; ctx.fill(); ctx.fillStyle = '#5A2500'; ctx.fillText('▶ x2 coins', b.alt.x + b.alt.w / 2, b.alt.y + 26);
     } else {
-      saucer(VW / 2, 430, 90, 'k', '', { look: [Math.sin(T * 3), .3] });
+      saucer(VW / 2, 448, 80, 'k', '', { look: [Math.sin(T * 3), .3] });
       ctx.font = `600 15px ${FONT}`; ctx.fillStyle = '#FFE3EA';
       ctx.fillText('Parking slots are full.', VW / 2, 372); ctx.fillText('Clear the belt before slots run out.', VW / 2, 394);
-      ctx.font = `500 12.5px ${FONT}`; ctx.fillText(`${g.total - g.remaining}/${g.total} cubes cleared`, VW / 2, 488);
-      const b = panelButtons(), r = { x: VW / 2 - 90, y: b.main.y, w: 180, h: 50 }; Object.assign(b.main, r);
-      rr(r.x, r.y, r.w, r.h, 14); ctx.fillStyle = '#3DDC84'; ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 17px ${FONT}`; ctx.fillText('Try again', VW / 2, r.y + 26);
+      ctx.font = `500 12.5px ${FONT}`; ctx.fillText(`${g.total - g.remaining}/${g.total} cubes cleared`, VW / 2, 496);
+      const b = panelButtons();
+      rr(b.main.x, b.main.y, b.main.w, b.main.h, 14); ctx.fillStyle = '#3DDC84'; ctx.fill(); ctx.fillStyle = '#0D4A2A'; ctx.font = `900 17px ${FONT}`; ctx.fillText('Try again', b.main.x + b.main.w / 2, b.main.y + 26);
+      rr(b.alt.x, b.alt.y, b.alt.w, b.alt.h, 14); ctx.fillStyle = '#39417F'; ctx.fill(); ctx.fillStyle = '#DDE4FF'; ctx.fillText('Home', b.alt.x + b.alt.w / 2, b.alt.y + 26);
     }
     ctx.restore();
   }
@@ -836,7 +891,7 @@ window.SF_LEVELS = [
         fx.hiddenSlot[e.id] = true;
         fx.flights.push({ id: e.id, color: e.color, ammo: e.ammo, x0: x, y0: y, x1: r.x + r.w / 2, y1: r.y + r.h / 2 + 3, s0: L.cs * 1.85, s1: 40, t: 0, dur: .38, arc: 40, toSlot: true });
       }
-      if (e.type === 'won') { fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = 20 + levelIndex * 10; fx.shake = .4;
+      if (e.type === 'won') { if (!custom && levelIndex >= progress) { progress = levelIndex + 1; saveAll(); } fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = 20 + levelIndex * 10; fx.shake = .4;
         const [cx, cy] = toScreen(g.W / 2, g.H / 2);
         for (let j = 0; j < 60; j++) { const a = Math.random() * 6.28, v = 80 + Math.random() * 260; fx.confetti.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, s: 4 + Math.random() * 5, rot: 0, vr: (Math.random() - .5) * 8, life: 2.4, col: Object.values(COLORS)[j % 7] }); } }
       if (e.type === 'lost') { fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
@@ -868,6 +923,7 @@ window.SF_LEVELS = [
     for (const k in fx.boost) fx.boost[k] = Math.max(0, fx.boost[k] - dt);
     for (const k in fx.laneShake) fx.laneShake[k] = Math.max(0, fx.laneShake[k] - dt);
     fx.laneOff = fx.laneOff.map(v => v * Math.pow(.0005, dt));
+    if (fx.boostFlash) { fx.boostFlash.t -= dt; if (fx.boostFlash.t <= 0) fx.boostFlash = null; }
     fx.slotShake = Math.max(0, fx.slotShake - dt); fx.shake = Math.max(0, fx.shake - dt); fx.boardFlash = Math.max(0, fx.boardFlash - dt * 1.5);
     fx.comboT -= dt; if (fx.comboT <= 0) fx.combo = 0;
     fx.toasts.forEach(t => t.t -= dt); fx.toasts = fx.toasts.filter(t => t.t > 0);
@@ -885,12 +941,17 @@ window.SF_LEVELS = [
     requestAnimationFrame(frame);
   }
   window.SF = {
+    start(i) { newGame(Math.max(0, Math.min(PF.LEVELS.length - 1, i))); paused = false; },
+    restart() { newGame(levelIndex, custom); paused = false; },
+    state: () => ({ coins, progress, boosters: { ...boosters }, muted, vibrate, levelIndex, custom: !!custom, name: g.name, total: PF.LEVELS.length }),
+    set(k, v) { if (k === 'muted') muted = v; if (k === 'vibrate') vibrate = v; if (k === 'progress') progress = v; saveAll(); },
+    resetProgress() { coins = 0; coinShown = 0; progress = 0; boosters = { slot: 1, sort: 1, unpark: 1 }; saveAll(); },
     play(level) { newGame(levelIndex, level); paused = false; },
     resume() { paused = false; },
     pause() { paused = true; },
     current: () => custom || PF.LEVELS[levelIndex]
   };
-  resize(); newGame(levelIndex);
+  resize(); newGame(params.get('level') ? levelIndex : Math.min(progress, PF.LEVELS.length - 1));
   requestAnimationFrame(frame);
 })();
 </script>
@@ -1278,6 +1339,108 @@ window.SF_LEVELS = [
   renderSource();
   window.EDITOR = { open, close, get level() { return level(); } };
   if (location.hash === '#editor') setTimeout(() => { window.SF && (window.SF.current && open(window.SF.current())); }, 0);
+}
+</script>
+
+<style>
+  /* Menus (CR-03): home, pause, level map, settings, load level code. Same screens as the Godot route. */
+  #mn { position: fixed; inset: 0; z-index: 8; display: flex; align-items: center; justify-content: center; background: rgba(5,6,20,.72);
+        font: 16px/1.4 system-ui, -apple-system, sans-serif; color: #fff; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
+  #mn[hidden] { display: none; }
+  #mn * { box-sizing: border-box; min-width: 0; }
+  #mn .card { width: min(340px, 90vw); max-height: 92vh; display: flex; flex-direction: column; gap: 12px; background: #1C2250; border: 2px solid #5A66B0; border-radius: 24px; padding: 20px; }
+  #mn h1 { margin: 0; text-align: center; font-size: 26px; font-weight: 900; }
+  #mn h1.logo { font-size: 38px; color: #FFD23F; letter-spacing: .5px; text-shadow: 0 3px 0 #8A5A00, 0 0 18px rgba(255,210,63,.35); }
+  #mn .sub { text-align: center; color: #9AA4D8; font-size: 14px; margin: -4px 0 2px; }
+  #mn .coins { text-align: center; font-weight: 800; font-size: 17px; }
+  #mn .coins i { display: inline-block; width: 16px; height: 16px; border-radius: 50%; background: #FFD23F; box-shadow: inset -2px -2px 0 #E8A317; vertical-align: -2px; margin-right: 6px; }
+  #mn button { font: inherit; font-weight: 800; font-size: 19px; min-height: 54px; border: 0; border-radius: 16px; color: #fff; background: #39417F; cursor: pointer; padding: 6px 14px; }
+  #mn button:active { transform: scale(.97); }
+  #mn button:focus-visible { outline: 3px solid #2EE6E6; outline-offset: 2px; }
+  #mn button:disabled { opacity: .4; cursor: default; transform: none; }
+  #mn .go { background: #3DDC84; color: #0D4A2A; min-height: 64px; font-size: 23px; }
+  #mn .blue { background: #3D8BFF; } #mn .purple { background: #9B5DE5; } #mn .quiet { color: #DDE4FF; font-size: 17px; min-height: 48px; }
+  #mn .danger { background: #7E1F35; } #mn .danger.armed { background: #FF4D6D; }
+  #mn .path { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; max-height: 56vh; padding: 4px 2px; }
+  #mn .path button { font-size: 16px; min-height: 52px; text-align: left; display: flex; align-items: center; gap: 10px; width: calc(100% - 50px); }
+  #mn .path button.r { margin-left: 50px; }
+  #mn .path .n { width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,.2); display: grid; place-items: center; font-size: 14px; flex: none; }
+  #mn .path .done { background: #3DDC84; color: #0D4A2A; } #mn .path .cur { background: #FFD23F; color: #4A3500; box-shadow: 0 0 0 3px rgba(255,210,63,.35); }
+  #mn .path .hard::after { content: 'hard'; margin-left: auto; font-size: 11px; padding: 2px 7px; border-radius: 99px; background: rgba(255,77,109,.85); color: #fff; }
+  #mn textarea { width: 100%; height: 96px; font-size: 16px; border-radius: 12px; padding: 8px; border: 0; -webkit-user-select: text; user-select: text; }
+  #mn .err { color: #FF9AB0; text-align: center; font-size: 14px; min-height: 18px; }
+  #mn .row { display: flex; gap: 10px; } #mn .row button { flex: 1; }
+</style>
+<div id="mn" hidden role="dialog" aria-modal="true"><div class="card" id="mnCard"></div></div>
+<script>
+{
+  const PF = window.PF, root = document.getElementById('mn'), card = document.getElementById('mnCard');
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let cameFrom = 'home', resetArmed = false;
+  const S = () => window.SF.state();
+  function open(html) { card.innerHTML = html; root.hidden = false; window.SF.pause(); }
+  function close() { root.hidden = true; card.innerHTML = ''; }
+  function bind(map) { for (const [id, fn] of Object.entries(map)) { const el = document.getElementById(id); if (el) el.onclick = fn; } }
+
+  function home() {
+    const s = S(), nxt = Math.min(s.progress, s.total - 1);
+    open(`<h1 class="logo">SPACE FLOW</h1><div class="sub">Test build</div><div class="coins"><i></i>${s.coins} coins</div>
+      <button class="go" id="mPlay">Play · Level ${nxt + 1}</button>
+      <button class="blue" id="mMap">Level map</button>
+      <button class="purple" id="mLoad">Load level code</button>
+      <button class="quiet" id="mSet">Settings</button>`);
+    bind({ mPlay: () => { close(); window.SF.start(nxt); }, mMap: () => { cameFrom = 'home'; map(); }, mLoad: () => { cameFrom = 'home'; load(); }, mSet: () => { cameFrom = 'home'; settings(); } });
+    document.getElementById('mPlay').focus();
+  }
+  function pause() {
+    const s = S();
+    open(`<h1>Paused</h1><div class="sub">${s.custom ? 'Custom · ' + esc(s.name) : `Level ${s.levelIndex + 1} · ${esc(s.name)}`}</div>
+      <button class="go" id="mRes">Resume</button>
+      <button class="blue" id="mRst">Restart level</button>
+      <button class="quiet" id="mMap">Level map</button>
+      <button class="quiet" id="mSet">Settings</button>
+      <button class="quiet" id="mHome">Home</button>`);
+    bind({ mRes: () => { close(); window.SF.resume(); }, mRst: () => { close(); window.SF.restart(); }, mMap: () => { cameFrom = 'pause'; map(); }, mSet: () => { cameFrom = 'pause'; settings(); }, mHome: home });
+  }
+  function map() {
+    const s = S(), L = PF.LEVELS;
+    // top of the path = furthest level (classic level-map direction); zig-zag rows
+    const rows = L.map((lv, i) => i).reverse().map(i => {
+      const done = i < s.progress, cur = i === s.progress, hard = (L[i].target || 1) <= .55;
+      return `<button class="${i % 2 ? '' : 'r'}${hard ? ' hard' : ''}" data-i="${i}" ${i > s.progress ? 'disabled' : ''} aria-label="Level ${i + 1} ${esc(lv(i))}${done ? ', cleared' : cur ? ', current' : ', locked'}">
+        <span class="n ${done ? 'done' : cur ? 'cur' : ''}">${done ? '✓' : i + 1}</span>${esc(L[i].name)}</button>`;
+    }).join('');
+    function lv(i) { return L[i].name; }
+    open(`<h1>Level map</h1><div class="sub">${Math.min(s.progress, s.total)} of ${s.total} cleared</div>
+      <div class="path" id="mPath">${rows}</div><button class="quiet" id="mBack">Back</button>`);
+    const path = document.getElementById('mPath');
+    path.onclick = e => { const b = e.target.closest('button[data-i]'); if (!b || b.disabled) return; close(); window.SF.start(+b.dataset.i); };
+    const cur = path.querySelector('.cur'); if (cur) cur.parentElement.scrollIntoView({ block: 'center' });
+    bind({ mBack: () => cameFrom === 'pause' ? pause() : home() });
+  }
+  function settings() {
+    const s = S();
+    open(`<h1>Settings</h1>
+      <button class="blue" id="mSnd">Sound: ${s.muted ? 'off' : 'on'}</button>
+      <button class="blue" id="mVib">Vibration: ${s.vibrate ? 'on' : 'off'}</button>
+      <button class="danger${resetArmed ? ' armed' : ''}" id="mReset">${resetArmed ? 'Tap again to reset everything' : 'Reset progress'}</button>
+      <button class="quiet" id="mUnlock">Unlock all levels (testing)</button>
+      <button class="quiet" id="mBack">Back</button>`);
+    bind({ mSnd: () => { window.SF.set('muted', !s.muted); settings(); }, mVib: () => { window.SF.set('vibrate', !s.vibrate); settings(); },
+      mReset: () => { if (resetArmed) { resetArmed = false; window.SF.resetProgress(); home(); } else { resetArmed = true; settings(); } },
+      mUnlock: () => { window.SF.set('progress', Math.max(s.progress, s.total - 1)); const b = document.getElementById('mUnlock'); b.textContent = 'All levels unlocked'; b.disabled = true; },
+      mBack: () => { resetArmed = false; cameFrom === 'pause' ? pause() : home(); } });
+  }
+  function load(error = '') {
+    open(`<h1>Load level code</h1><div class="sub">Paste a code from the level editor (it starts with SF1:).</div>
+      <textarea id="mCode" placeholder="SF1:..." spellcheck="false" aria-label="Level code"></textarea><div class="err">${esc(error)}</div>
+      <div class="row"><button class="go" id="mGo" style="min-height:54px;font-size:19px">Load</button><button class="quiet" id="mBack">Back</button></div>`);
+    bind({ mGo: () => { let lv; try { lv = PF.decodeLevel(document.getElementById('mCode').value); } catch (e) { return load("That code didn't work. Copy the whole code, starting with SF1:"); } close(); window.SF.play(lv); },
+      mBack: () => cameFrom === 'pause' ? pause() : home() });
+  }
+  window.MENU = { home, pause, map, settings, load, close };
+  // first screen: Home (skipped when opening the editor or a direct ?level= link)
+  if (location.hash !== '#editor' && !new URLSearchParams(location.search).get('level')) setTimeout(home, 0);
 }
 </script>
 
