@@ -360,6 +360,8 @@ window.SF_LEVELS = [
     { id: 'starter', name: 'Starter pack', coins: 1000, boosters: 2, usd: 1.99, oneTime: true, fromLevel: 5, tag: 'One-time' },
     { id: 'noads', name: 'No Ads', noAds: true, usd: 3.99, oneTime: true, tag: 'Ad-free' }
   ];
+  // Coin reward per level clear = base + step × level index (remote config can change it).
+  const ECON = { coinBase: 20, coinStep: 10 };
   const ADS = { dailyCap: 10, rewardedSeconds: 5, interstitial: { fromLevel: 8, everyWins: 3, skipAfter: 3 } };
 
   const BOOSTERS = { slot: { price: 100, fn: boosterAddSlot }, sort: { price: 60, fn: boosterSort }, unpark: { price: 120, fn: boosterUnpark } };
@@ -493,7 +495,7 @@ window.SF_LEVELS = [
     return normalize(L);
   }
 
-  const api = { REVIVE, revive, SHOP, ADS, BOOSTERS, boosterAddSlot, boosterSort, boosterUnpark, COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
+  const api = { REVIVE, revive, SHOP, ADS, ECON, BOOSTERS, boosterAddSlot, boosterSort, boosterUnpark, COLORS, COLOR_NAMES, LEVELS, CFG, LIMITS, createGame, step, beltPos, firstCube, exposedColors, peelDepth, parseArt, buildQueue, normalize,
     canLaunch, canLaunchWithPush, dockBlocked, launchFromLane, launchFromSlot, mulberry32, bots, playBot, simulate, difficultyLabel, tune, encodeLevel, decodeLevel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PF = api;
 })(typeof window !== 'undefined' ? window : this);
@@ -517,8 +519,10 @@ window.SF_LEVELS = [
   const saveAll = () => { store.set('coins', coins); store.set('muted', muted); store.set('vibrate', vibrate); store.set('progress', progress); store.set('boosters', boosters);
     store.set('ledger', ledger); store.set('owned', owned); store.set('ads', ads); store.set('winsSinceAd', winsSinceAd); };
   const today = () => new Date().toISOString().slice(0, 10);
+  // CR-06: report to the analytics module (live.html) when it's there; harmless no-op otherwise
+  const track = (t, d = {}) => { try { window.LIVE && window.LIVE.track(t, Object.assign({ lvl: custom ? 0 : levelIndex + 1 }, d), ledger); } catch (e) {} };
   const adsLeft = () => PF.ADS.dailyCap - (ads.d === today() ? ads.n : 0);
-  function countAd(kind) { if (ads.d !== today()) ads = { d: today(), n: 0 }; ads.n++; ledger[kind]++; saveAll(); }
+  function countAd(kind) { if (ads.d !== today()) ads = { d: today(), n: 0 }; ads.n++; ledger[kind]++; saveAll(); track('ad', { kind }); }
   function spend(n) { coins -= n; ledger.coinsSpent += n; }
   // Rewarded ad: placeholder screen, reward only when it finishes.
   function rewarded(onReward) {
@@ -571,6 +575,7 @@ window.SF_LEVELS = [
     levelIndex = i; custom = customL || null;
     if (!custom) store.set('level', i + 1);
     g = PF.createGame(custom || i);
+    if (!custom) track('start');
     fx = { shots: [], shards: [], flashes: [], flights: [], rings: [], toasts: [], confetti: [], coinsFly: [],
            lastPos: {}, recoil: {}, bump: {}, boost: {}, laneOff: g.lanes.map(() => 0), laneShake: {}, hiddenSlot: {}, slotShake: 0,
            combo: 0, comboT: 0, endT: 0, panelT: -1, shake: 0, reward: 0, rewardShown: 0, boardFlash: 0 };
@@ -608,9 +613,9 @@ window.SF_LEVELS = [
       if (g.status === 'won' && inRect(p, pb.alt)) { if (!custom) rewarded(() => collectAndNext(2)); return; }
       if (g.status === 'lost' && offerOpen()) {
         const ob = offerButtons(), price = PF.REVIVE.prices[g.revives || 0];
-        if (inRect(p, ob.coins)) { if (coins < price) { window.MENU.shop(`You need ${price - coins} more coins to continue.`); return; } spend(price); ledger.revivesCoins++; return doRevive(); }
-        if (adReviveOk() && inRect(p, ob.ad)) return rewarded(() => { ledger.revivesAd++; doRevive(); });
-        if (inRect(p, ob.no)) { fx.declined = true; ledger.levelsLost++; saveAll(); fx.panelT = 0; }
+        if (inRect(p, ob.coins)) { if (coins < price) { window.MENU.shop(`You need ${price - coins} more coins to continue.`); return; } spend(price); ledger.revivesCoins++; track('revive', { via: 'coins', price }); return doRevive(); }
+        if (adReviveOk() && inRect(p, ob.ad)) return rewarded(() => { ledger.revivesAd++; track('revive', { via: 'ad' }); doRevive(); });
+        if (inRect(p, ob.no)) { fx.declined = true; ledger.levelsLost++; saveAll(); track('lose'); fx.panelT = 0; }
         return;
       }
       if (g.status === 'lost' && inRect(p, pb.main)) return newGame(levelIndex, custom);
@@ -657,12 +662,12 @@ window.SF_LEVELS = [
     if (!own && coins < B.price) { sfx.deny(); paused = true; return window.MENU.boosterOffer(k, B.price, coins, !fx.freeBoosterUsed && adsLeft() > 0); }
     if (!B.fn(g)) { sfx.deny(); return toast(REFUSE[k]); }
     if (own) boosters[k]--; else spend(B.price);
-    ledger.boosterUses++;
+    ledger.boosterUses++; track('booster', { k, via: own ? 'own' : 'coins' });
     saveAll(); fx.boostFlash = { k, t: .5 }; sfx.warp(); buzz(15);
     toast(own ? `${BOOST_LABEL[k]} used` : `${BOOST_LABEL[k]} bought: −${B.price} coins`, true);
   }
   // free booster from a rewarded ad (once per level)
-  function adBooster(k) { rewarded(() => { fx.freeBoosterUsed = true; if (PF.BOOSTERS[k].fn(g)) { ledger.boosterUses++; saveAll(); fx.boostFlash = { k, t: .5 }; sfx.warp(); toast(`${BOOST_LABEL[k]}: free from ad`, true); } else toast(REFUSE[k]); }); }
+  function adBooster(k) { rewarded(() => { fx.freeBoosterUsed = true; if (PF.BOOSTERS[k].fn(g)) { ledger.boosterUses++; saveAll(); track('booster', { k, via: 'ad' }); fx.boostFlash = { k, t: .5 }; sfx.warp(); toast(`${BOOST_LABEL[k]}: free from ad`, true); } else toast(REFUSE[k]); }); }
   // revive (CR-05): +1 slot, stranded saucer parks in it
   const offerOpen = () => g.status === 'lost' && !fx.declined && !custom && (g.revives || 0) < PF.REVIVE.maxPerLevel;
   const adReviveOk = () => PF.REVIVE.adForFirst && !(g.revives || 0) && adsLeft() > 0;
@@ -885,6 +890,7 @@ window.SF_LEVELS = [
       ctx.globalAlpha = Math.min(1, t.t * 3); ctx.font = `600 13px ${FONT}`; const w = ctx.measureText(t.msg).width + 28;
       rr(VW / 2 - w / 2, L.slotY - 82, w, 28, 14); ctx.fillStyle = t.ok ? '#1FA866' : '#FF4D6D'; ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t.msg, VW / 2, L.slotY - 67); ctx.globalAlpha = 1;
     }
+    if (fx.panelT >= 0 && offerOpen() && fx.offerSeen !== (g.revives || 0) + 1) { fx.offerSeen = (g.revives || 0) + 1; track('offer', { n: fx.offerSeen }); }
     if (fx.panelT >= 0) offerOpen() ? drawOffer() : drawPanel();
     for (const c of fx.coinsFly) { if (c.t < 0) continue; const k = ease.inOut(Math.min(1, c.t / .55)); coinIcon(c.x + (327 - c.x) * k, c.y + (33 - c.y) * k - Math.sin(Math.PI * k) * 60, 9); }
   }
@@ -971,7 +977,7 @@ window.SF_LEVELS = [
         fx.hiddenSlot[e.id] = true;
         fx.flights.push({ id: e.id, color: e.color, ammo: e.ammo, x0: x, y0: y, x1: r.x + r.w / 2, y1: r.y + r.h / 2 + 3, s0: L.cs * 1.85, s1: 40, t: 0, dur: .38, arc: 40, toSlot: true });
       }
-      if (e.type === 'won') { if (!custom && levelIndex >= progress) { progress = levelIndex + 1; saveAll(); } fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = 20 + levelIndex * 10; fx.shake = .4;
+      if (e.type === 'won') { if (!custom && levelIndex >= progress) { progress = levelIndex + 1; saveAll(); } fx.endT = 0; fx.boardFlash = 1; sfx.win(); buzz([20, 40, 30]); fx.reward = PF.ECON.coinBase + levelIndex * PF.ECON.coinStep; if (!custom) track('win', { secs: Math.round(g.time) }); fx.shake = .4;
         const [cx, cy] = toScreen(g.W / 2, g.H / 2);
         for (let j = 0; j < 60; j++) { const a = Math.random() * 6.28, v = 80 + Math.random() * 260; fx.confetti.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, s: 4 + Math.random() * 5, rot: 0, vr: (Math.random() - .5) * 8, life: 2.4, col: Object.values(COLORS)[j % 7] }); } }
       if (e.type === 'revive') {
@@ -979,7 +985,7 @@ window.SF_LEVELS = [
         if (sl) { const [x, y] = dockPos(), r = slotRect(si); fx.hiddenSlot[sl.id] = true;
           fx.flights.push({ id: sl.id, color: sl.color, ammo: sl.ammo, x0: x, y0: y, x1: r.x + r.w / 2, y1: r.y + r.h / 2 + 3, s0: L.cs * 1.85, s1: 40, t: 0, dur: .45, arc: 50, toSlot: true }); }
       }
-      if (e.type === 'lost') { if (custom || (g.revives || 0) >= PF.REVIVE.maxPerLevel) { ledger.levelsLost++; saveAll(); } fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
+      if (e.type === 'lost') { if (custom || (g.revives || 0) >= PF.REVIVE.maxPerLevel) { ledger.levelsLost++; saveAll(); track('lose'); } fx.endT = 0; fx.slotShake = .6; sfx.lose(); buzz(80); toast('Slots are full!'); }
     }
     g.events.length = 0;
   }
@@ -1037,7 +1043,7 @@ window.SF_LEVELS = [
       if (it.coins) { coins += it.coins; ledger.coinsEarned += it.coins; }
       if (it.boosters) for (const k of BOOST_KEYS) boosters[k] += it.boosters;
       if (it.oneTime) owned[id] = true;
-      ledger.revenue = Math.round((ledger.revenue + it.usd) * 100) / 100; ledger.purchases++; saveAll(); sfx.win(); return true; },
+      ledger.revenue = Math.round((ledger.revenue + it.usd) * 100) / 100; ledger.purchases++; saveAll(); track('buy', { id, usd: it.usd }); sfx.win(); return true; },
     adBooster(k) { adBooster(k); },
     play(level) { newGame(levelIndex, level); paused = false; },
     resume() { paused = false; },
@@ -1476,6 +1482,20 @@ window.SF_LEVELS = [
   #mn .stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 15px; }
   #mn .stats b { text-align: right; font-variant-numeric: tabular-nums; }
   #mn .stats .h { grid-column: 1 / -1; color: #9AA4D8; font-size: 13px; margin-top: 6px; }
+  #mn .card.wide { width: min(460px, 96vw); max-height: 94vh; overflow-y: auto; }
+  #mn .card.wide > * { flex-shrink: 0; }
+  #mn .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  #mn .kpi { background: #141A3F; border-radius: 12px; padding: 8px; text-align: center; }
+  #mn .kpi b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; } #mn .kpi span { font-size: 11.5px; color: #9AA4D8; }
+  #mn table.fun { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #mn table.fun th { color: #9AA4D8; font-weight: 600; text-align: right; padding: 4px 3px; position: sticky; top: 0; background: #1C2250; }
+  #mn table.fun td { text-align: right; padding: 4px 3px; white-space: nowrap; border-top: 1px solid #252B5A; } #mn table.fun td:first-child, #mn table.fun th:first-child { text-align: left; }
+  #mn .bar { display: inline-block; height: 8px; border-radius: 4px; background: #3DDC84; vertical-align: middle; margin-right: 4px; }
+  #mn .tbl { max-height: 34vh; overflow-y: auto; border-radius: 12px; background: #141A3F; padding: 4px 8px; }
+  #mn .cfg { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 6px 10px; align-items: center; font-size: 14px; }
+  #mn .cfg input { font: inherit; font-size: 16px; width: 92px; min-height: 40px; border-radius: 10px; border: 1px solid #343C7A; background: #141A3F; color: #fff; padding: 4px 8px; text-align: right; -webkit-user-select: text; user-select: text; }
+  #mn .cfg .h { grid-column: 1 / -1; color: #9AA4D8; font-size: 13px; margin-top: 6px; }
+  #mn .live { text-align: center; font-size: 12.5px; color: #9AA4D8; }
 </style>
 <div id="mn" hidden role="dialog" aria-modal="true"><div class="card" id="mnCard"></div></div>
 <script>
@@ -1484,7 +1504,7 @@ window.SF_LEVELS = [
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let cameFrom = 'home', resetArmed = false;
   const S = () => window.SF.state();
-  function open(html) { card.innerHTML = html; root.hidden = false; window.SF.pause(); }
+  function open(html) { card.classList.remove('wide'); card.innerHTML = html; root.hidden = false; window.SF.pause(); }
   function close() { root.hidden = true; card.innerHTML = ''; }
   function bind(map) { for (const [id, fn] of Object.entries(map)) { const el = document.getElementById(id); if (el) el.onclick = fn; } }
 
@@ -1531,11 +1551,12 @@ window.SF_LEVELS = [
       <button class="blue" id="mVib">Vibration: ${s.vibrate ? 'on' : 'off'}</button>
       <button class="danger${resetArmed ? ' armed' : ''}" id="mReset">${resetArmed ? 'Tap again to reset everything' : 'Reset progress'}</button>
       <button class="quiet" id="mStats">Monetization stats</button>
+      ${window.LIVE && (window.LIVE.canEdit() || !window.LIVE.online()) ? '<button class="blue" id="mOps">Live ops (owner)</button>' : ''}
       <button class="quiet" id="mUnlock">Unlock all levels (testing)</button>
       <button class="quiet" id="mBack">Back</button>`);
     bind({ mSnd: () => { window.SF.set('muted', !s.muted); settings(); }, mVib: () => { window.SF.set('vibrate', !s.vibrate); settings(); },
       mReset: () => { if (resetArmed) { resetArmed = false; window.SF.resetProgress(); home(); } else { resetArmed = true; settings(); } },
-      mStats: () => stats(),
+      mStats: () => stats(), mOps: () => liveOps(),
       mUnlock: () => { window.SF.set('progress', Math.max(s.progress, s.total - 1)); const b = document.getElementById('mUnlock'); b.textContent = 'All levels unlocked'; b.disabled = true; },
       mBack: () => { resetArmed = false; cameFrom === 'pause' ? pause() : home(); } });
   }
@@ -1609,9 +1630,178 @@ window.SF_LEVELS = [
       </div><button class="quiet" id="mBack">Back</button>`);
     bind({ mBack: settings });
   }
-  window.MENU = { home, pause, map, settings, load, close, shop, ad, boosterOffer, stats };
+  // ---------- CR-06 Live ops: dashboard over every player's stats + live settings editor ----------
+  async function liveOps() {
+    const L = window.LIVE;
+    open(`<h1>Live ops</h1><div class="live">Loading players…</div>`); card.classList.add('wide');
+    let data; try { data = await L.loadAll(); } catch (e) { data = { players: [L.myStats()], local: true, err: true }; }
+    const P = data.players.filter(p => p && p.levels), n = P.length;
+    const sum = f => P.reduce((a, p) => a + (f(p) || 0), 0);
+    const lvl = (i, k) => sum(p => (p.levels['L' + i] || {})[k]);
+    const revenue = sum(p => p.totals && p.totals.revenue), offers = PF.LEVELS.reduce((a, _, i) => a + lvl(i + 1, 'offers'), 0);
+    const revs = PF.LEVELS.reduce((a, _, i) => a + lvl(i + 1, 'revCoins') + lvl(i + 1, 'revAd'), 0);
+    const furthest = p => { let m = 0; for (const k in p.levels) if (p.levels[k].wins > 0) m = Math.max(m, +k.slice(1)); return m; };
+    const reached = i => P.filter(p => furthest(p) >= i - 1 && (p.levels['L' + i] || {}).starts > 0).length;
+    const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
+    const rows = PF.LEVELS.map((Lv, i) => { const s = lvl(i + 1, 'starts'), w = lvl(i + 1, 'wins'), o = lvl(i + 1, 'offers'), r = lvl(i + 1, 'revCoins') + lvl(i + 1, 'revAd');
+      if (!s && i > 4) return '';
+      const wr = s ? w / s : 0;
+      return `<tr><td>${i + 1} ${esc(Lv.name)}</td><td>${reached(i + 1)}</td><td>${s}</td><td><span class="bar" style="width:${Math.round(wr * 22)}px"></span>${pct(w, s)}</td><td>${Lv.target != null ? Math.round(Lv.target * 100) + '%' : '–'}</td><td>${o ? `${r}/${o}` : '–'}</td></tr>`; }).join('');
+    const c = L.config(), d = L.defaults();
+    const f = (k, label, step = 1) => `<label for="cf_${k}">${label}<span class="sub" style="display:block;text-align:left;margin:0;font-size:11.5px">default ${d[k]}</span></label><input id="cf_${k}" type="number" inputmode="decimal" step="${step}" value="${c[k]}">`;
+    const shopRows = PF.SHOP.map(it => `<label for="cs_${it.id}">${esc(it.name)} ($)</label><input id="cs_${it.id}" type="number" inputmode="decimal" step="0.01" value="${c.shop[it.id].usd}">`
+      + (it.coins ? `<label for="cc_${it.id}">${esc(it.name)} (coins)</label><input id="cc_${it.id}" type="number" inputmode="numeric" value="${c.shop[it.id].coins}">` : '')).join('');
+    open(`<h1>Live ops</h1><div class="live">${esc(L.status())}${data.local ? ' · showing this device only' : ''}</div>
+      <div class="kpis"><div class="kpi"><b>${n}</b><span>players</span></div><div class="kpi"><b>${sum(p => p.sessions)}</b><span>sessions</span></div>
+        <div class="kpi"><b>$${revenue.toFixed(2)}</b><span>test revenue</span></div><div class="kpi"><b>$${n ? (revenue / n).toFixed(2) : '0.00'}</b><span>ARPU (test)</span></div>
+        <div class="kpi"><b>${pct(revs, offers)}</b><span>revive take-rate</span></div><div class="kpi"><b>${sum(p => p.ads && p.ads.rewarded)}/${sum(p => p.ads && p.ads.interstitial)}</b><span>rewarded / interstitial</span></div></div>
+      <div class="sub" style="margin-top:4px">Level funnel: players who reached it · attempts · human win rate vs bot target · revives taken / offered</div>
+      <div class="tbl"><table class="fun"><thead><tr><th>Level</th><th>Ppl</th><th>Tries</th><th>Human win</th><th>Bot</th><th>Revive</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub" style="margin-top:6px">Live settings: apply to every player on their next screen, no new build</div>
+      <div class="cfg">
+        <span class="h">Fail offer</span>${f('revive1', '1st revive (coins)')}${f('revive2', '2nd revive (coins)')}
+        <label for="cf_adRevive">Free 1st revive with an ad</label><input id="cf_adRevive" type="number" min="0" max="1" value="${c.adRevive ? 1 : 0}" aria-label="1 = on, 0 = off">
+        <span class="h">Boosters (coins)</span>${f('boosterSlot', '+1 Slot')}${f('boosterSort', 'Sort')}${f('boosterUnpark', 'Unpark')}
+        <span class="h">Economy</span>${f('coinBase', 'Coins per win: base')}${f('coinStep', 'Coins per win: + per level')}
+        <span class="h">Ads</span>${f('adCap', 'Rewarded ads per day')}${f('interFrom', 'Interstitials from level (31 = off)')}${f('interEvery', 'Interstitial every N wins')}
+        <span class="h">Shop</span>${shopRows}
+      </div>
+      <div class="err" id="cfMsg"></div>
+      <div class="row"><button class="go" id="cfSave" style="min-height:52px;font-size:18px">Save settings</button><button class="quiet" id="cfReset">Defaults</button></div>
+      <button class="quiet" id="mBack">Back</button>`);
+    card.classList.add('wide');
+    const read = () => { const o = {}; for (const k of ['revive1', 'revive2', 'boosterSlot', 'boosterSort', 'boosterUnpark', 'coinBase', 'coinStep', 'adCap', 'interFrom', 'interEvery']) o[k] = document.getElementById('cf_' + k).value;
+      o.adRevive = document.getElementById('cf_adRevive').value === '1'; o.shop = {};
+      for (const it of PF.SHOP) { o.shop[it.id] = { usd: document.getElementById('cs_' + it.id).value }; const cc = document.getElementById('cc_' + it.id); if (cc) o.shop[it.id].coins = cc.value; }
+      return o; };
+    const msg = document.getElementById('cfMsg');
+    const saveIt = async cfg => { msg.style.color = '#FFD23F'; msg.textContent = 'Saving…';
+      try { const where = await L.saveConfig(cfg); msg.style.color = '#3DDC84'; msg.textContent = where === 'live' ? 'Saved: live for every player' : 'Saved on this device only (not on claude.ai)'; }
+      catch (e) { msg.style.color = '#FF9AB0'; msg.textContent = "Couldn't save: " + ((e && e.code) || 'error'); } };
+    bind({ cfSave: () => saveIt(read()), cfReset: () => { saveIt(L.defaults()).then(() => liveOps()); }, mBack: () => { card.classList.remove('wide'); settings(); } });
+  }
+  window.MENU = { home, pause, map, settings, load, close, shop, ad, boosterOffer, stats, liveOps };
   // first screen: Home (skipped when opening the editor or a direct ?level= link)
   if (location.hash !== '#editor' && !new URLSearchParams(location.search).get('level')) setTimeout(home, 0);
+}
+</script>
+
+<script>
+// CR-06: analytics (one aggregated stats record per player) + remote config (live settings) + Live ops data.
+// Uses the claude.ai artifact database when available; everywhere else (iPhone home-screen copy, signed out)
+// the game runs normally and stats stay on the device.
+{
+  const PF = window.PF;
+  const store = { get(k, d) { try { const v = localStorage.getItem('sf_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('sf_' + k, JSON.stringify(v)); } catch (e) {} } };
+
+  // ---------- remote config ----------
+  const SHOP_IDS = PF.SHOP.map(i => i.id);
+  function readConfig() {
+    const c = { revive1: PF.REVIVE.prices[0], revive2: PF.REVIVE.prices[1], adRevive: PF.REVIVE.adForFirst,
+      boosterSlot: PF.BOOSTERS.slot.price, boosterSort: PF.BOOSTERS.sort.price, boosterUnpark: PF.BOOSTERS.unpark.price,
+      coinBase: PF.ECON.coinBase, coinStep: PF.ECON.coinStep, adCap: PF.ADS.dailyCap,
+      interFrom: PF.ADS.interstitial.fromLevel, interEvery: PF.ADS.interstitial.everyWins, shop: {} };
+    for (const it of PF.SHOP) c.shop[it.id] = { usd: it.usd, coins: it.coins || 0 };
+    return c;
+  }
+  const DEFAULTS = JSON.parse(JSON.stringify(readConfig()));
+  const LIMITS = { revive1: [0, 5000], revive2: [0, 5000], boosterSlot: [0, 2000], boosterSort: [0, 2000], boosterUnpark: [0, 2000],
+    coinBase: [0, 1000], coinStep: [0, 500], adCap: [0, 50], interFrom: [1, 31], interEvery: [1, 20] };
+  const num = (v, [lo, hi], d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n * 100) / 100)) : d; };
+  // Shared data is untrusted: every value is range-checked, anything odd falls back to the default.
+  function sanitize(raw) {
+    const c = JSON.parse(JSON.stringify(DEFAULTS)), r = raw && typeof raw === 'object' ? raw : {};
+    for (const k in LIMITS) if (k in r) c[k] = num(r[k], LIMITS[k], c[k]);
+    if ('adRevive' in r) c.adRevive = r.adRevive === true;
+    for (const id of SHOP_IDS) { const s = r.shop && r.shop[id]; if (s && typeof s === 'object') {
+      if ('usd' in s) c.shop[id].usd = num(s.usd, [0, 99.99], c.shop[id].usd);
+      if ('coins' in s && c.shop[id].coins) c.shop[id].coins = num(s.coins, [0, 100000], c.shop[id].coins); } }
+    return c;
+  }
+  function apply(c) {
+    PF.REVIVE.prices[0] = c.revive1; PF.REVIVE.prices[1] = c.revive2; PF.REVIVE.adForFirst = c.adRevive;
+    PF.BOOSTERS.slot.price = c.boosterSlot; PF.BOOSTERS.sort.price = c.boosterSort; PF.BOOSTERS.unpark.price = c.boosterUnpark;
+    PF.ECON.coinBase = c.coinBase; PF.ECON.coinStep = c.coinStep; PF.ADS.dailyCap = c.adCap;
+    PF.ADS.interstitial.fromLevel = c.interFrom; PF.ADS.interstitial.everyWins = c.interEvery;
+    for (const it of PF.SHOP) { const s = c.shop[it.id]; it.usd = s.usd; if (it.coins) it.coins = s.coins; }
+  }
+  // last config seen is kept on the device, so offline play uses the same prices
+  const cached = store.get('liveConfig', null); if (cached) apply(sanitize(cached));
+
+  // ---------- player stats ----------
+  const blankLevel = () => ({ starts: 0, wins: 0, losses: 0, offers: 0, revCoins: 0, revAd: 0, boosters: 0, winSecs: 0 });
+  let stats = store.get('stats', null);
+  if (!stats || stats.v !== 1) stats = { v: 1, firstSeen: new Date().toISOString(), sessions: 0, levels: {}, buys: {}, ads: { rewarded: 0, interstitial: 0 } };
+  stats.sessions++; stats.lastSeen = new Date().toISOString(); store.set('stats', stats);
+  const lv = n => (stats.levels['L' + n] = stats.levels['L' + n] || blankLevel());
+  function track(t, d, ledger) {
+    if (d.lvl > 0) {
+      const L = lv(d.lvl);
+      if (t === 'start') L.starts++;
+      if (t === 'win') { L.wins++; L.winSecs += d.secs || 0; }
+      if (t === 'lose') L.losses++;
+      if (t === 'offer') L.offers++;
+      if (t === 'revive') d.via === 'ad' ? L.revAd++ : L.revCoins++;
+      if (t === 'booster') L.boosters++;
+    }
+    if (t === 'ad') stats.ads[d.kind] = (stats.ads[d.kind] || 0) + 1;
+    if (t === 'buy') stats.buys[d.id] = (stats.buys[d.id] || 0) + 1;
+    if (ledger) stats.totals = { revenue: ledger.revenue, coinsEarned: ledger.coinsEarned, coinsSpent: ledger.coinsSpent, purchases: ledger.purchases };
+    stats.lastSeen = new Date().toISOString(); store.set('stats', stats);
+    // a level start alone isn't worth a save; everything else is
+    if (t !== 'start' && t !== 'offer') scheduleSave(); else dirtyLater = true;
+  }
+
+  // ---------- database (claude.ai only) ----------
+  let db = null, uid = null, canEdit = false, writable = true, status = 'Stats stay on this device (not opened on claude.ai)';
+  let saveTimer = 0, writing = false, again = false, dirtyLater = false, config = readConfig(), configSeen = false;
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 1500); }
+  async function save() {
+    if (!db || !uid || !writable) return;
+    if (writing) { again = true; return; }
+    writing = true; dirtyLater = false;
+    try { await db.doc('stats/' + uid).set(JSON.parse(JSON.stringify(stats))); status = 'Live: your stats are shared with the game owner'; }
+    catch (e) {
+      if (e && e.code === 'invalid_argument') { writable = false; status = 'View-only access: stats stay on this device'; }
+      else if (e && e.code === 'unavailable') { setTimeout(save, 3000 + Math.random() * 2000); }
+      else status = 'Stats could not be saved right now';
+    }
+    writing = false;
+    if (again) { again = false; save(); }
+  }
+  window.addEventListener('pagehide', () => { if (dirtyLater) save(); });
+
+  async function init() {
+    if (!window.claude || typeof window.claude.use !== 'function') return;
+    const user = await window.claude.use('user'); db = await window.claude.use('db');
+    if (!db) { status = 'Signed out: stats stay on this device'; return; }
+    uid = user ? await user.id() : null;
+    canEdit = user ? !!(await user.canEdit()) : false;
+    if (user) { const w = await user.can('data.write'); if (w === false) { writable = false; status = 'View-only access: stats stay on this device'; } }
+    // live settings: subscribe once; every change applies immediately
+    const timer = setTimeout(() => { if (!configSeen) status += ' · live settings not reachable yet'; }, 10000);
+    db.doc('config/live').onSnapshot(snap => {
+      configSeen = true; clearTimeout(timer);
+      config = sanitize(snap.exists ? snap.data() : null); apply(config); store.set('liveConfig', config);
+    }, () => {});
+    if (uid && writable) save();
+  }
+  init();
+
+  // ---------- Live ops (owner / editors) ----------
+  async function loadAll() {
+    if (!db) return { players: [stats], local: true };
+    const snap = await db.collection('stats').limit(1000).get();
+    return { players: snap.docs.map(d => d.data()), local: false };
+  }
+  async function saveConfig(c) {
+    const clean = sanitize(c);
+    if (!db || !canEdit) { apply(clean); config = clean; store.set('liveConfig', clean); return 'local'; }
+    await db.doc('config/live').set(clean); return 'live';
+  }
+  window.LIVE = { track, status: () => status, canEdit: () => canEdit, config: () => JSON.parse(JSON.stringify(readConfig())), defaults: () => JSON.parse(JSON.stringify(DEFAULTS)),
+    saveConfig, loadAll, myStats: () => JSON.parse(JSON.stringify(stats)), online: () => !!db };
 }
 </script>
 
