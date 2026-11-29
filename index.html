@@ -1496,6 +1496,13 @@ window.SF_LEVELS = [
   #mn .cfg input { font: inherit; font-size: 16px; width: 92px; min-height: 40px; border-radius: 10px; border: 1px solid #343C7A; background: #141A3F; color: #fff; padding: 4px 8px; text-align: right; -webkit-user-select: text; user-select: text; }
   #mn .cfg .h { grid-column: 1 / -1; color: #9AA4D8; font-size: 13px; margin-top: 6px; }
   #mn .live { text-align: center; font-size: 12.5px; color: #9AA4D8; }
+  #mn .ab { background: #141A3F; border: 1px solid #343C7A; border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  #mn .ab select, #mn .ab input { font: inherit; font-size: 16px; min-height: 40px; border-radius: 10px; border: 1px solid #343C7A; background: #1C2250; color: #fff; padding: 4px 8px; -webkit-user-select: text; user-select: text; }
+  #mn .ab .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } #mn .ab label { font-size: 12.5px; color: #9AA4D8; display: flex; flex-direction: column; gap: 3px; }
+  #mn .ab button { min-height: 44px; font-size: 16px; }
+  #mn .ab .tbl { max-height: none; }
+  #mn .verdict { font-size: 13.5px; background: #3A2A10; color: #FFD23F; border-radius: 10px; padding: 8px 10px; }
+  #mn .grp { display: inline-block; padding: 1px 8px; border-radius: 99px; font-weight: 800; font-size: 12px; } #mn .gA { background: #3D8BFF; } #mn .gB { background: #FF8A3D; color: #3A1800; }
 </style>
 <div id="mn" hidden role="dialog" aria-modal="true"><div class="card" id="mnCard"></div></div>
 <script>
@@ -1657,6 +1664,7 @@ window.SF_LEVELS = [
         <div class="kpi"><b>${pct(revs, offers)}</b><span>revive take-rate</span></div><div class="kpi"><b>${sum(p => p.ads && p.ads.rewarded)}/${sum(p => p.ads && p.ads.interstitial)}</b><span>rewarded / interstitial</span></div></div>
       <div class="sub" style="margin-top:4px">Level funnel: players who reached it · attempts · human win rate vs bot target · revives taken / offered</div>
       <div class="tbl"><table class="fun"><thead><tr><th>Level</th><th>Ppl</th><th>Tries</th><th>Human win</th><th>Bot</th><th>Revive</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub" style="margin-top:6px">A/B test</div>${abSection(data, L)}
       <div class="sub" style="margin-top:6px">Live settings: apply to every player on their next screen, no new build</div>
       <div class="cfg">
         <span class="h">Fail offer</span>${f('revive1', '1st revive (coins)')}${f('revive2', '2nd revive (coins)')}
@@ -1678,7 +1686,51 @@ window.SF_LEVELS = [
     const saveIt = async cfg => { msg.style.color = '#FFD23F'; msg.textContent = 'Saving…';
       try { const where = await L.saveConfig(cfg); msg.style.color = '#3DDC84'; msg.textContent = where === 'live' ? 'Saved: live for every player' : 'Saved on this device only (not on claude.ai)'; }
       catch (e) { msg.style.color = '#FF9AB0'; msg.textContent = "Couldn't save: " + ((e && e.code) || 'error'); } };
+    bindAb(L);
     bind({ cfSave: () => saveIt(read()), cfReset: () => { saveIt(L.defaults()).then(() => liveOps()); }, mBack: () => { card.classList.remove('wide'); settings(); } });
+  }
+  // ---------- CR-07 A/B test section of Live ops ----------
+  function abSection(data, L) {
+    const e = L.experiment(), fmt = (k, v) => k.startsWith('shop.') ? '$' + Number(v).toFixed(2) : v;
+    if (e && e.active) {
+      const R = L.results(data.players, e), g = R.g, pc = x => x == null ? '–' : Math.round(x * 100) + '%', per = (a, n) => n ? (a / n).toFixed(2) : '–';
+      const row = (label, a, b) => `<tr><td>${label}</td><td>${a}</td><td>${b}</td></tr>`;
+      return `<div class="ab"><div><b>Running:</b> ${esc(L.paramLabel(e.param))} · <span class="grp gA">A</span> ${esc(fmt(e.param, e.a))} vs <span class="grp gB">B</span> ${esc(fmt(e.param, e.b))} · ${100 - e.split}/${e.split} split</div>
+        <div class="sub" style="text-align:left;margin:0">Your game: group <b>${esc(e.variant || '–')}</b>${e.forced ? ' (preview, not counted)' : ''}${R.forcedN ? ` · ${R.forcedN} preview player(s) left out` : ''}</div>
+        <div class="tbl"><table class="fun"><thead><tr><th>Per group</th><th>A</th><th>B</th></tr></thead><tbody>
+          ${row('Players', g.A.players, g.B.players)}${row('Revive offers', g.A.offers, g.B.offers)}
+          ${row('Revive take-rate', pc(R.rate(g.A)), pc(R.rate(g.B)))}${row('… paid with coins', g.A.revCoins, g.B.revCoins)}${row('… with an ad', g.A.revAd, g.B.revAd)}
+          ${row('Revive coins per offer', per(g.A.reviveCoinsSpent, g.A.offers), per(g.B.reviveCoinsSpent, g.B.offers))}
+          ${row('Win rate', pc(g.A.starts ? g.A.wins / g.A.starts : null), pc(g.B.starts ? g.B.wins / g.B.starts : null))}
+          ${row('Boosters / player', per(g.A.boosters, g.A.players), per(g.B.boosters, g.B.players))}
+          ${row('Test revenue / player', g.A.players ? '$' + (g.A.revenue / g.A.players).toFixed(2) : '–', g.B.players ? '$' + (g.B.revenue / g.B.players).toFixed(2) : '–')}
+          ${row('Avg furthest level', per(g.A.furthest, g.A.players), per(g.B.furthest, g.B.players))}
+        </tbody></table></div>
+        <div class="verdict">${esc(R.verdict)}</div>
+        <div class="row"><button class="blue" id="abA">Preview A</button><button class="blue" id="abB">Preview B</button><button class="quiet" id="abAuto">My real group</button></div>
+        <button class="danger" id="abStop">Stop test (everyone back to normal settings)</button></div>`;
+    }
+    const opts = L.PARAMS.map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join('');
+    const last = e && !e.active ? `<div class="sub" style="text-align:left;margin:0">Last test: ${esc(L.paramLabel(e.param))} ${esc(fmt(e.param, e.a))} vs ${esc(fmt(e.param, e.b))} (stopped). ${esc(L.results(data.players, e).verdict)}</div>` : '';
+    return `<div class="ab">${last}<label>Setting to test<select id="abParam">${opts}</select></label>
+      <div class="grid3"><label>A (control)<input id="abA" type="number" inputmode="decimal" step="any"></label><label>B (test)<input id="abBv" type="number" inputmode="decimal" step="any"></label><label>% in B<input id="abSplit" type="number" inputmode="numeric" value="50"></label></div>
+      <button class="go" id="abStart" style="font-size:17px">Start A/B test</button><div class="err" id="abMsg"></div></div>`;
+  }
+  function bindAb(L) {
+    const e = L.experiment(), msg = document.getElementById('abMsg');
+    if (e && e.active) {
+      bind({ abA: () => { L.preview('A'); liveOps(); }, abB: () => { L.preview('B'); liveOps(); }, abAuto: () => { L.preview(null); liveOps(); },
+        abStop: async () => { await L.stopExperiment(); liveOps(); } });
+      return;
+    }
+    const sel = document.getElementById('abParam'), a = document.getElementById('abA'), b = document.getElementById('abBv');
+    const fill = () => { const v = L.baseValue(sel.value); a.value = v; b.value = sel.value.startsWith('shop.') ? (v * 2).toFixed(2) : Math.round(v * 2); };
+    sel.onchange = fill; fill();
+    bind({ abStart: async () => {
+      if (a.value === '' || b.value === '' || Number(a.value) === Number(b.value)) { msg.textContent = 'Give A and B two different values.'; return; }
+      msg.style.color = '#FFD23F'; msg.textContent = 'Starting…';
+      try { await L.startExperiment(sel.value, a.value, b.value, document.getElementById('abSplit').value); liveOps(); }
+      catch (err) { msg.style.color = '#FF9AB0'; msg.textContent = "Couldn't start: " + ((err && err.code) || 'error'); } } });
   }
   window.MENU = { home, pause, map, settings, load, close, shop, ad, boosterOffer, stats, liveOps };
   // first screen: Home (skipped when opening the editor or a direct ?level= link)
@@ -1688,12 +1740,14 @@ window.SF_LEVELS = [
 
 <script>
 // CR-06: analytics (one aggregated stats record per player) + remote config (live settings) + Live ops data.
+// CR-07: A/B testing of live settings (one experiment at a time, stored inside the live settings).
 // Uses the claude.ai artifact database when available; everywhere else (iPhone home-screen copy, signed out)
 // the game runs normally and stats stay on the device.
 {
   const PF = window.PF;
   const store = { get(k, d) { try { const v = localStorage.getItem('sf_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
                   set(k, v) { try { localStorage.setItem('sf_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const onClaude = !!(window.claude && typeof window.claude.use === 'function');
 
   // ---------- remote config ----------
   const SHOP_IDS = PF.SHOP.map(i => i.id);
@@ -1726,27 +1780,70 @@ window.SF_LEVELS = [
     PF.ADS.interstitial.fromLevel = c.interFrom; PF.ADS.interstitial.everyWins = c.interEvery;
     for (const it of PF.SHOP) { const s = c.shop[it.id]; it.usd = s.usd; if (it.coins) it.coins = s.coins; }
   }
-  // last config seen is kept on the device, so offline play uses the same prices
-  const cached = store.get('liveConfig', null); if (cached) apply(sanitize(cached));
+
+  // ---------- A/B experiments (CR-07) ----------
+  const PARAMS = [
+    ['revive1', '1st revive (coins)'], ['revive2', '2nd revive (coins)'], ['boosterSlot', '+1 Slot (coins)'], ['boosterSort', 'Sort (coins)'],
+    ['boosterUnpark', 'Unpark (coins)'], ['coinBase', 'Coins per win: base'], ['coinStep', 'Coins per win: + per level'],
+    ['interFrom', 'Interstitials from level'], ['interEvery', 'Interstitial every N wins'], ['adCap', 'Rewarded ads per day'],
+    ...PF.SHOP.map(it => ['shop.' + it.id + '.usd', it.name + ' price ($)'])
+  ];
+  const paramLabel = k => (PARAMS.find(p => p[0] === k) || [k, k])[1];
+  const getPath = (o, path) => path.split('.').reduce((a, k) => a && a[k], o);
+  const setPath = (o, path, v) => { const ks = path.split('.'), last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; };
+  const limitOf = path => path.startsWith('shop.') ? [0, 99.99] : LIMITS[path];
+  function sanitizeExp(e) {
+    if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(e.id)) return null;
+    if (!PARAMS.some(p => p[0] === e.param)) return null;
+    const lim = limitOf(e.param), a = num(e.a, lim, NaN), b = num(e.b, lim, NaN);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return { id: e.id, param: e.param, a, b, split: num(e.split, [1, 99], 50), active: e.active === true, started: typeof e.started === 'string' ? e.started.slice(0, 30) : '' };
+  }
+  // stable 0-99 bucket from player id + experiment id (FNV-1a)
+  function bucket(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0) % 100; }
+  let pid = store.get('pid', null); if (!pid) { pid = 'local-' + Math.random().toString(36).slice(2, 12); store.set('pid', pid); }
+  let lastRaw = null, exp = null, variant = null, forced = false;
+  function groupFor(e) {
+    const f = store.get('abForce', null);
+    if (f && f.id === e.id && (f.variant === 'A' || f.variant === 'B')) return [f.variant, true];
+    return [bucket(pid + ':' + e.id) < e.split ? 'B' : 'A', false];
+  }
+  function applyAll(raw) {
+    lastRaw = raw && typeof raw === 'object' ? JSON.parse(JSON.stringify(raw)) : null;
+    const c = sanitize(raw); exp = sanitizeExp(raw && raw.experiment); variant = null; forced = false;
+    if (exp && exp.active) {
+      [variant, forced] = groupFor(exp);
+      setPath(c, exp.param, variant === 'A' ? exp.a : exp.b);
+      const e = stats.exp[exp.id] = stats.exp[exp.id] || Object.assign(blankExp(), { since: new Date().toISOString() });
+      if (e.variant !== variant || e.forced !== forced) { e.variant = variant; e.forced = forced; }
+      if (!sessionCounted[exp.id]) { sessionCounted[exp.id] = true; e.sessions++; }
+      store.set('stats', stats); scheduleSave();
+    }
+    apply(c); return c;
+  }
 
   // ---------- player stats ----------
   const blankLevel = () => ({ starts: 0, wins: 0, losses: 0, offers: 0, revCoins: 0, revAd: 0, boosters: 0, winSecs: 0 });
+  const blankExp = () => ({ variant: null, forced: false, sessions: 0, starts: 0, wins: 0, losses: 0, offers: 0, revCoins: 0, revAd: 0, reviveCoinsSpent: 0, boosters: 0, revenue: 0, buys: 0, furthest: 0 });
+  const sessionCounted = {};
   let stats = store.get('stats', null);
   if (!stats || stats.v !== 1) stats = { v: 1, firstSeen: new Date().toISOString(), sessions: 0, levels: {}, buys: {}, ads: { rewarded: 0, interstitial: 0 } };
+  stats.exp = stats.exp || {};
   stats.sessions++; stats.lastSeen = new Date().toISOString(); store.set('stats', stats);
   const lv = n => (stats.levels['L' + n] = stats.levels['L' + n] || blankLevel());
   function track(t, d, ledger) {
+    const E = exp && exp.active ? stats.exp[exp.id] : null;
     if (d.lvl > 0) {
       const L = lv(d.lvl);
-      if (t === 'start') L.starts++;
-      if (t === 'win') { L.wins++; L.winSecs += d.secs || 0; }
-      if (t === 'lose') L.losses++;
-      if (t === 'offer') L.offers++;
-      if (t === 'revive') d.via === 'ad' ? L.revAd++ : L.revCoins++;
-      if (t === 'booster') L.boosters++;
+      if (t === 'start') { L.starts++; if (E) E.starts++; }
+      if (t === 'win') { L.wins++; L.winSecs += d.secs || 0; if (E) { E.wins++; E.furthest = Math.max(E.furthest, d.lvl); } }
+      if (t === 'lose') { L.losses++; if (E) E.losses++; }
+      if (t === 'offer') { L.offers++; if (E) E.offers++; }
+      if (t === 'revive') { d.via === 'ad' ? L.revAd++ : L.revCoins++; if (E) { d.via === 'ad' ? E.revAd++ : (E.revCoins++, E.reviveCoinsSpent += d.price || 0); } }
+      if (t === 'booster') { L.boosters++; if (E) E.boosters++; }
     }
     if (t === 'ad') stats.ads[d.kind] = (stats.ads[d.kind] || 0) + 1;
-    if (t === 'buy') stats.buys[d.id] = (stats.buys[d.id] || 0) + 1;
+    if (t === 'buy') { stats.buys[d.id] = (stats.buys[d.id] || 0) + 1; if (E) { E.buys++; E.revenue = Math.round((E.revenue + (d.usd || 0)) * 100) / 100; } }
     if (ledger) stats.totals = { revenue: ledger.revenue, coinsEarned: ledger.coinsEarned, coinsSpent: ledger.coinsSpent, purchases: ledger.purchases };
     stats.lastSeen = new Date().toISOString(); store.set('stats', stats);
     // a level start alone isn't worth a save; everything else is
@@ -1755,13 +1852,13 @@ window.SF_LEVELS = [
 
   // ---------- database (claude.ai only) ----------
   let db = null, uid = null, canEdit = false, writable = true, status = 'Stats stay on this device (not opened on claude.ai)';
-  let saveTimer = 0, writing = false, again = false, dirtyLater = false, config = readConfig(), configSeen = false;
+  let saveTimer = 0, writing = false, again = false, dirtyLater = false, configSeen = false;
   function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 1500); }
   async function save() {
     if (!db || !uid || !writable) return;
     if (writing) { again = true; return; }
     writing = true; dirtyLater = false;
-    try { await db.doc('stats/' + uid).set(JSON.parse(JSON.stringify(stats))); status = 'Live: your stats are shared with the game owner'; }
+    try { await db.doc('stats/' + uid).set(JSON.parse(JSON.stringify(stats))); status = 'Live: stats shared with the game owner'; }
     catch (e) {
       if (e && e.code === 'invalid_argument') { writable = false; status = 'View-only access: stats stay on this device'; }
       else if (e && e.code === 'unavailable') { setTimeout(save, 3000 + Math.random() * 2000); }
@@ -1772,18 +1869,23 @@ window.SF_LEVELS = [
   }
   window.addEventListener('pagehide', () => { if (dirtyLater) save(); });
 
+  // last settings seen are kept on the device, so offline play uses the same prices (and the same A/B group off claude.ai)
+  const cached = store.get('liveConfig', null);
+  if (cached) { if (onClaude) apply(sanitize(cached)); else applyAll(cached); }
+
   async function init() {
-    if (!window.claude || typeof window.claude.use !== 'function') return;
+    if (!onClaude) return;
     const user = await window.claude.use('user'); db = await window.claude.use('db');
     if (!db) { status = 'Signed out: stats stay on this device'; return; }
     uid = user ? await user.id() : null;
+    if (uid) pid = uid;   // groups follow the claude.ai player id
     canEdit = user ? !!(await user.canEdit()) : false;
     if (user) { const w = await user.can('data.write'); if (w === false) { writable = false; status = 'View-only access: stats stay on this device'; } }
-    // live settings: subscribe once; every change applies immediately
     const timer = setTimeout(() => { if (!configSeen) status += ' · live settings not reachable yet'; }, 10000);
+    // live settings (and the running experiment): subscribe once; every change applies immediately
     db.doc('config/live').onSnapshot(snap => {
       configSeen = true; clearTimeout(timer);
-      config = sanitize(snap.exists ? snap.data() : null); apply(config); store.set('liveConfig', config);
+      const raw = snap.exists ? snap.data() : null; applyAll(raw); store.set('liveConfig', raw);
     }, () => {});
     if (uid && writable) save();
   }
@@ -1795,13 +1897,45 @@ window.SF_LEVELS = [
     const snap = await db.collection('stats').limit(1000).get();
     return { players: snap.docs.map(d => d.data()), local: false };
   }
-  async function saveConfig(c) {
-    const clean = sanitize(c);
-    if (!db || !canEdit) { apply(clean); config = clean; store.set('liveConfig', clean); return 'local'; }
-    await db.doc('config/live').set(clean); return 'live';
+  async function writeRaw(doc) {
+    if (!db || !canEdit) { applyAll(doc); store.set('liveConfig', doc); return 'local'; }
+    await db.doc('config/live').set(doc); applyAll(doc); store.set('liveConfig', doc); return 'live';   // apply now; the live update confirms it
   }
-  window.LIVE = { track, status: () => status, canEdit: () => canEdit, config: () => JSON.parse(JSON.stringify(readConfig())), defaults: () => JSON.parse(JSON.stringify(DEFAULTS)),
-    saveConfig, loadAll, myStats: () => JSON.parse(JSON.stringify(stats)), online: () => !!db };
+  // settings form keeps the experiment; experiment changes keep the settings
+  const saveConfig = c => writeRaw(Object.assign(sanitize(c), lastRaw && lastRaw.experiment ? { experiment: lastRaw.experiment } : {}));
+  function startExperiment(param, a, b, split) {
+    const id = (param.replace(/[^A-Za-z0-9]/g, '') + '-' + new Date().toISOString().slice(5, 16).replace(/[^0-9]/g, '')).slice(0, 40);
+    const e = sanitizeExp({ id, param, a, b, split, active: true, started: new Date().toISOString() });
+    if (!e) return Promise.reject({ code: 'bad_values' });
+    store.set('abForce', null);
+    return writeRaw(Object.assign(sanitize(lastRaw), { experiment: e }));
+  }
+  function stopExperiment() { const e = sanitizeExp(lastRaw && lastRaw.experiment); if (!e) return Promise.resolve('none'); e.active = false; return writeRaw(Object.assign(sanitize(lastRaw), { experiment: e })); }
+  function preview(v) { if (!exp) return; store.set('abForce', v ? { id: exp.id, variant: v } : null); applyAll(lastRaw); }
+
+  // results per group, counted only while the player was in the experiment; forced (preview) players excluded
+  const phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
+    const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
+  function results(players, e) {
+    const g = { A: blankExp(), B: blankExp() }; g.A.players = 0; g.B.players = 0; let forcedN = 0;
+    for (const p of players) { const x = p && p.exp && p.exp[e.id]; if (!x || (x.variant !== 'A' && x.variant !== 'B')) continue; if (x.forced) { forcedN++; continue; }
+      const G = g[x.variant]; G.players++; for (const k in G) if (typeof x[k] === 'number' && k !== 'furthest') G[k] += x[k]; G.furthest += x.furthest || 0; }
+    const rate = G => G.offers ? (G.revCoins + G.revAd) / G.offers : null;
+    let verdict, pval = null;
+    const minOffers = Math.min(g.A.offers, g.B.offers);
+    if (minOffers < 30) verdict = `Not enough data yet: ${g.A.offers} / ${g.B.offers} revive offers (need 30+ per group for a first read, ~400 per group to detect a 10-point difference).`;
+    else { const pa = rate(g.A), pb = rate(g.B), pool = (g.A.revCoins + g.A.revAd + g.B.revCoins + g.B.revAd) / (g.A.offers + g.B.offers);
+      const se = Math.sqrt(pool * (1 - pool) * (1 / g.A.offers + 1 / g.B.offers)); const z = se ? (pb - pa) / se : 0; pval = 2 * (1 - phi(Math.abs(z)));
+      verdict = pval < 0.05 ? `Revive take-rate differs: B ${pb > pa ? 'higher' : 'lower'} (${Math.round(pa * 100)}% vs ${Math.round(pb * 100)}%, p = ${pval.toFixed(3)}).`
+        : `No clear difference in revive take-rate yet (p = ${pval.toFixed(2)}).`; }
+    return { g, rate, verdict, pval, forcedN };
+  }
+
+  // config() = the normal settings, not the A/B-modified ones
+  window.LIVE = { track, status: () => status, canEdit: () => canEdit, config: () => (lastRaw ? sanitize(lastRaw) : JSON.parse(JSON.stringify(readConfig()))), defaults: () => JSON.parse(JSON.stringify(DEFAULTS)),
+    saveConfig, loadAll, myStats: () => JSON.parse(JSON.stringify(stats)), online: () => !!db,
+    PARAMS, paramLabel, baseValue: k => getPath(sanitize(lastRaw), k), experiment: () => (exp ? Object.assign({}, exp, { variant, forced }) : sanitizeExp(lastRaw && lastRaw.experiment)),
+    startExperiment, stopExperiment, preview, results };
 }
 </script>
 
