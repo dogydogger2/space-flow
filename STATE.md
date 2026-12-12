@@ -12,16 +12,16 @@ Update at the end of every session. Keep each route under ~15 lines. A new sessi
 - Open questions:
   - Is a 200-coin first revive right against how fast coins are earned (20 + 10 per level)?
   - Is the first interstitial at level 8 too early?
-- Gaps:        source files (build.py, levels.json, bot_test.js) aren't in this repo, so edits here
-               would be to the built file. Push the source here before the next feature.
-- Next:        decide where the source of truth lives (this repo is the obvious place)
+- Gaps:        the source (code/web/, game-spec.md) lives in the "game lab: experiment" project, not
+               here, so a session outside that project can only edit the built file. Push the source here.
+- Next:        move code/web/, code/godot/ and game-spec.md into this repo
 
 ## Godot route
-- Status:      not in this repo. Fill in from the "game lab: experiment" project
-- Known:       shares the rules with web (rules.gd, CR-03)
+- Status:      source in the "game lab: experiment" project (code/godot/), not here. Fill in from there
+- Role:        a copy of the web route, not a design lead; shares the rules (rules.gd, CR-03)
 
 ## Hybrid route
-- Status:      not in this repo. Fill in from the "game lab: experiment" project
+- Dropped as a separate route: a web-led design plus a Godot copy already is the hybrid (see DECISIONS.md)
 
 ## Store route
-- Which route goes to the store: only one goes public, the other two stop at an internal test build. Not yet chosen in writing.
+- Only one route goes public. Not yet chosen in writing: Godot is the candidate if the store build needs a native engine.

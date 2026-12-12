@@ -1,11 +1,15 @@
 # Decisions: why, not what
 
 One entry per decision: date, change ID, the choice, the reason, and what would make us revisit it.
-Entries before 13 Dec 2026 were reconstructed from comments and config in index.html.
+Entries before 13 Dec 2026 were reconstructed from comments and config in index.html and from the
+ai-casual-game-builder playbook. The CR log itself lives in game-spec.md.
 
 ## Project
 - **One route goes to the store**; the other two stop at an approved internal test build. *Why:* the point of
   three routes is to learn the differences, not to ship three games.
+- **Web is the prototype route; Godot is a copy, not a design.** No separate hybrid route: a web-led design plus a
+  Godot copy already is the hybrid. *Why:* the web self-test loop is fastest and works from a phone; porting
+  logic and data takes minutes, and the UI is the real cost.
 - **Web and Godot share one set of rules** (level format and rules logic). *Why:* a balance result on one route
   must hold on the other. *Revisit:* never, unless a route is dropped.
 - **Level difficulty is defined by bots:** each level has a target random-tapper win rate, and the sensible-player
@@ -22,6 +26,7 @@ Entries before 13 Dec 2026 were reconstructed from comments and config in index.
   starter pack 1,000 + 2 boosters $1.99, one-time, from level 5 · No Ads $3.99.
 - **Ads:** rewarded 5 s, 10 per day · interstitial from level 8, every 3rd win.
 - **Nothing is ever charged in test builds**; ads are placeholder screens.
+- **Bots answer difficulty; people answer price.** Price changes are settled by A/B tests, not by bot runs.
 
 ## Live ops (CR-06, CR-07)
 - **One aggregated stats record per player**, plus live settings (remote config) for every economy number above.

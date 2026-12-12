@@ -11,11 +11,13 @@ Read this first, then open only what the task needs. No contract, no work: see d
   - Live ops:   "CR-06" (stats + remote config) · "CR-07" (A/B tests, one at a time)
 - Bot check:    tools/bot_baseline.js (node tools/bot_baseline.js), reads index.html directly
 - State:        STATE.md (where each route stands) · Decisions: DECISIONS.md (why, not what)
-- NOT in this repo (yet): build.py, levels.json, bot_test.js, Godot rules.gd and the Godot/hybrid
-  routes. The full version with live ops runs as a claude.ai artifact; this repo is the device-only copy.
+- NOT in this repo (yet): source lives in the claude.ai project "game lab: experiment": rulebook + CR log
+  in game-spec.md, code/web/ (build.py, levels.json, bot_test.js), code/godot/ (rules.gd). This repo is the
+  device-only build copy; the full live-ops version is a claude.ai artifact.
 
 ## Change IDs
-- Format CR-NN, next free: CR-08. Every change gets one, in the contract, the code comment and the commit.
+- Format CR-NN, logged in game-spec.md before code. In this build the latest is CR-07, so CR-08 is probably
+  next; check game-spec.md first. The ID goes in the contract, the code comment and the commit.
 
 ## Hard rules (each traces to a real decision)
 - Never change a rule in one route only: web and Godot share the same rules (CR-03).
