@@ -15,6 +15,7 @@ alive() {
   grep -nE "FATAL|AndroidRuntime|DEBUG  *:|lowmemorykiller|lmkd|am_kill|am_proc_died|am_crash|has died|RenderProcess|crash_dump|Fatal signal|chromium.*(crash|FATAL)|Killing" "$LOG" | cut -c1-260 | tail -90
   exit 1
 }
+sleep 60 # a fresh emulator first updates and restarts Google Play services, which closes apps that use it
 for ROUND in $(seq "$ROUNDS"); do
   adb shell pm clear "$ID" >/dev/null
   adb shell monkey -p "$ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
