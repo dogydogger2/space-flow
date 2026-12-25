@@ -31,7 +31,12 @@ jobs:
       - run: npm ci
       - name: Debug build (test ads, logs on)
         run: DEBUG=1 npm run sync && cd android && ./gradlew assembleDebug --no-daemon
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Run on an emulator
+        timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -41,6 +46,7 @@ jobs:
           working-directory: app
           script: bash scripts/smoke-android.sh
       - name: Release bundle
+        if: always()
         run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
       - if: always()
         uses: actions/upload-artifact@v4
@@ -68,6 +74,7 @@ jobs:
       - name: Run on a simulator
         run: bash scripts/smoke-ios.sh
       - name: Device build (unsigned)
+        if: always()
         run: |
           set -o pipefail
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD'
