@@ -14,7 +14,7 @@
   const LEDGER0 = { purchases: 0, rewarded: 0, interstitial: 0, revivesCoins: 0, revivesAd: 0, coinsEarned: 0, coinsSpent: 0, boosterUses: 0, levelsWon: 0, levelsLost: 0 };
   let ledger = Object.assign({}, LEDGER0, store.get('ledger', {})), owned = store.get('owned', {}), ads = store.get('ads', { d: '', n: 0 }), winsSinceAd = store.get('winsSinceAd', 0);
   const saveAll = () => { store.set('coins', coins); store.set('muted', muted); store.set('vibrate', vibrate); store.set('progress', progress); store.set('boosters', boosters);
-    store.set('ledger', ledger); store.set('owned', owned); store.set('ads', ads); store.set('winsSinceAd', winsSinceAd); };
+    store.set('ledger', ledger); store.set('owned', owned); store.set('ads', ads); store.set('winsSinceAd', winsSinceAd); P.saved(); };
   const today = () => new Date().toISOString().slice(0, 10);
   const track = (t, d = {}) => { P.track(t, Object.assign({ lvl: levelIndex + 1 }, d)); };
   const adsLeft = () => PF.ADS.dailyCap - (ads.d === today() ? ads.n : 0);

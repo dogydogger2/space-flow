@@ -1,0 +1,7 @@
+{
+  "revive1": 200, "revive2": 400, "adRevive": true,
+  "boosterSlot": 100, "boosterSort": 60, "boosterUnpark": 120,
+  "coinBase": 20, "coinStep": 10,
+  "adCap": 10, "interFrom": 8, "interEvery": 3,
+  "experiment": { "id": "revive_price_1", "param": "revive1", "a": 200, "b": 120, "split": 50, "active": false }
+}

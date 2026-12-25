@@ -22,8 +22,8 @@ for (const k of Object.keys(runtime.ads)) if (k.startsWith('//')) delete runtime
 const platform = await build({ entryPoints: [join(root, 'src/platform/index.js')], bundle: true, write: false, format: 'iife', target: ['safari15', 'chrome100'], minify: !debug });
 const levels = [...JSON.parse(read('src/game/levels.json')), ...(existsSync(join(root, 'src/game/levels-remix.json')) ? JSON.parse(read('src/game/levels-remix.json')) : [])];
 const game = ['core', 'live', 'game', 'menus'].map(f => read(`src/game/${f}.js`)).join('\n;\n');
-const js = [`window.APP_CONFIG=${JSON.stringify(runtime)};`, `window.SF_LEVELS=${JSON.stringify(levels)};`, platform.outputFiles[0].text,
-  (await transform(game, { minify: !debug, target: ['safari15', 'chrome100'] })).code].join('\n');
+const js = [`window.APP_CONFIG=${JSON.stringify(runtime)};`, `window.SF_LEVELS=${JSON.stringify(levels)};`,
+  (await transform(`window.GAME=function(){\n${game}\n};`, { minify: !debug, target: ['safari15', 'chrome100'] })).code, platform.outputFiles[0].text].join('\n');
 
 rmSync(join(root, 'www'), { recursive: true, force: true }); mkdirSync(join(root, 'www'));
 writeFileSync(join(root, 'www/game.js'), js);

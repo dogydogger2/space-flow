@@ -6,7 +6,6 @@ on:
   push:
     branches: [store-app]
     paths: ['app/**', '.github/workflows/app.yml']
-concurrency: { group: app-build, cancel-in-progress: true }
 permissions: { contents: read }
 defaults: { run: { working-directory: app } }
 

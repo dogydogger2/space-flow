@@ -11,7 +11,8 @@
     "check:release": "node scripts/check-release.mjs",
     "android:apk": "npm run sync && cd android && ./gradlew assembleDebug",
     "android:bundle": "npm run sync && cd android && ./gradlew bundleRelease",
-    "levels:remix": "node scripts/make-remix-levels.mjs"
+    "levels:remix": "node scripts/make-remix-levels.mjs",
+    "legal": "node scripts/build-legal.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/analytics": "^8.7.0",
@@ -21,6 +22,7 @@
     "@capacitor/core": "^8.7.2",
     "@capacitor/haptics": "^8.0.3",
     "@capacitor/ios": "^8.7.2",
+    "@capacitor/preferences": "^8.0.2",
     "@capacitor/splash-screen": "^8.0.3",
     "@capgo/native-purchases": "^8.11.2",
     "appsflyer-capacitor-plugin": "^7.0.4",
