@@ -67,14 +67,8 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - run: npm ci
-      - name: Release bundle (unsigned)
+      - name: Release bundle (test key)
         run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
-      - name: Sign a copy with a throwaway key
-        run: |
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1); mkdir -p build
-          keytool -genkeypair -keystore build/ci.jks -storepass ci-only -alias ci -keyalg RSA -validity 30 -dname CN=ci
-          $BT/zipalign -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk build/release-test.apk
-          $BT/apksigner sign --ks build/ci.jks --ks-pass pass:ci-only build/release-test.apk
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -88,7 +82,7 @@ jobs:
           arch: x86_64
           profile: pixel_7
           working-directory: app
-          script: bash scripts/smoke-android.sh build/release-test.apk
+          script: bash scripts/smoke-android.sh android/app/build/outputs/apk/release/app-release.apk
       - name: Print screenshots
         if: always()
         run: python3 -m venv /tmp/py && /tmp/py/bin/pip -q install pillow && /tmp/py/bin/python scripts/print-shots.py
@@ -99,7 +93,6 @@ jobs:
             app/android/app/build/outputs/**/*.apk
             app/android/app/build/outputs/**/*.aab
             app/smoke/
-            app/build/release-test.apk
 
   ios:
     runs-on: macos-26

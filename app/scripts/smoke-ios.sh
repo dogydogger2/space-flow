@@ -9,5 +9,9 @@ xcrun simctl install "$DEV" "$APP"
 xcrun simctl launch --console-pty "$DEV" "$ID" > smoke/ios-console.txt 2>&1 &
 sleep 30; xcrun simctl io "$DEV" screenshot smoke/ios-1-start.png
 sleep 15; xcrun simctl io "$DEV" screenshot smoke/ios-2-later.png
-xcrun simctl spawn "$DEV" launchctl list | grep -q "$ID" || { echo "APP IS NOT RUNNING"; tail -60 smoke/ios-console.txt; exit 1; }
+xcrun simctl spawn "$DEV" launchctl list | grep -q "$ID" || {
+  echo "APP IS NOT RUNNING"; tail -60 smoke/ios-console.txt
+  xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "App"' | grep -iE 'exception|terminat|fatal|error' | head -40 || true
+  sleep 10; for f in $(ls -t ~/Library/Logs/DiagnosticReports/App*.ips 2>/dev/null | head -1); do cp "$f" smoke/ios-crash.txt; python3 scripts/crash-summary.py "$f"; done
+  exit 1; }
 grep -E 'platform\]|UaAds|error' smoke/ios-console.txt | head -60

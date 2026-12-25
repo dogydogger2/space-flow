@@ -11,7 +11,9 @@ adb shell monkey -p "$ID" -c android.intent.category.LAUNCHER 1 >/dev/null
 sleep 25; shot android-1-start
 tap 50 66; sleep 4; shot android-2-launch
 for i in 1 2 3 4 5 6 7 8; do tap 24 66; sleep 2; tap 50 66; sleep 2; tap 76 66; sleep 2; done; shot android-3-play
-sleep 8; shot android-4-end
+sleep 6; tap 15 58; sleep 8; shot android-4-end
+# The win screen offers double coins for an ad: watch Google's test ad.
+tap 67 66; sleep 12; shot android-5-ad
 adb logcat -d > smoke/android-logcat.txt
 adb shell pidof "$ID" || { echo "APP IS NOT RUNNING"; grep -A30 'FATAL EXCEPTION' smoke/android-logcat.txt | head -60; exit 1; }
 grep -E '\[platform\]' smoke/android-logcat.txt | cut -c1-400 | head -80 || true
