@@ -7,9 +7,9 @@
 | Account | Cost | Gives you |
 |---|---|---|
 | [Apple Developer Program](https://developer.apple.com/programs/enroll/) | $99 a year | Bundle id, App Store Connect, Apple app id number |
-| [Google Play Console](https://play.google.com/console/signup) | $25 once | Package name. **New personal accounts must first run a closed test (at the time of writing 12 testers for 14 days); organization accounts skip it.** |
+| [Google Play Console](https://play.google.com/console/signup) | $25 once | Package name. **New personal accounts must first run a closed test (at the time of writing 12 testers for 14 days); the rule is written for personal accounts, so an organization account should not need it, but Google's page does not say so outright.** |
 | [AdMob](https://admob.google.com) | Free | App ids and ad unit ids. Also publish the European consent message: Privacy & messaging > European regulations |
-| [AppsFlyer](https://www.appsflyer.com) | Paid plan for attribution (check current terms) | Dev key |
+| [AppsFlyer](https://www.appsflyer.com) | Growth plan with billing details: 12,000 free conversions in the first year, then $0.07 each (checked Dec 2026) | Dev key |
 | [Firebase](https://console.firebase.google.com) | Free | `GoogleService-Info.plist` and `google-services.json` |
 | [AppLovin](https://dash.applovin.com/signup) | Free, needs approval | MAX SDK key and ad unit ids. Can wait: the app runs on AdMob alone |
 

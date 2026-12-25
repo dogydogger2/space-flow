@@ -45,9 +45,6 @@ jobs:
           profile: pixel_7
           working-directory: app
           script: bash scripts/smoke-android.sh
-      - name: Release bundle
-        if: always()
-        run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -56,6 +53,25 @@ jobs:
             app/android/app/build/outputs/**/*.apk
             app/android/app/build/outputs/**/*.aab
             app/smoke/
+
+  android-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - name: Release bundle (unsigned)
+        run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: |
+            app/android/app/build/outputs/**/*.apk
+            app/android/app/build/outputs/**/*.aab
 
   ios:
     runs-on: macos-26
@@ -73,11 +89,6 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build | tee build-ios.log | grep -E 'error:|warning: .*plugins/ua-ads|BUILD' || (grep -E 'error|fatal' build-ios.log | head -40; exit 1)
       - name: Run on a simulator
         run: bash scripts/smoke-ios.sh
-      - name: Device build (unsigned)
-        if: always()
-        run: |
-          set -o pipefail
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -85,3 +96,18 @@ jobs:
           path: |
             app/smoke/
             app/build-ios.log
+            app/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+  ios-device:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run sync
+      - name: Device build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD'
