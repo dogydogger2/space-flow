@@ -17,7 +17,7 @@ alive() {
 }
 sleep 60 # a fresh emulator first updates and restarts Google Play services, which closes apps that use it
 for ROUND in $(seq "$ROUNDS"); do
-  adb shell pm clear "$ID" >/dev/null
+  adb shell pm clear "$ID" >/dev/null; sleep 4 # clearing also closes the old task, which would take a fast relaunch with it
   adb shell monkey -p "$ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 25; alive start; shot 1-start
   tap 50 66; sleep 4

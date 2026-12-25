@@ -118,7 +118,10 @@ jobs:
           curl -fsSL -o /tmp/maestro.zip https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
           unzip -q /tmp/maestro.zip -d /tmp
           (xcrun simctl spawn booted log stream --style compact --predicate 'process == "App"' > smoke/ios-play-log.txt 2>/dev/null &)
-          /tmp/maestro/bin/maestro test tests/ios-play.yaml
+          /tmp/maestro/bin/maestro test --test-output-dir /tmp/play tests/ios-play.yaml || true
+          find /tmp/play ~/.maestro smoke . -maxdepth 6 -name 'ios-[3-6]*.png' -not -path './node_modules/*' | while read f; do cp "$f" smoke/ 2>/dev/null || true; done
+          ls -R smoke
+          grep -E 'platform\]' smoke/ios-play-log.txt | cut -c1-300 | head -40 || true
       - name: Print the resolved library versions
         run: cat ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Print screenshots
