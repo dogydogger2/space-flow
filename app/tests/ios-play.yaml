@@ -1,0 +1,40 @@
+# Maestro flow for the iPhone simulator: answer the consent screens, win level 1, watch Google's test ad.
+appId: com.saucerloop.puzzle
+---
+- launchApp:
+    clearState: true
+    permissions: { all: unset }
+- extendedWaitUntil: { visible: "Continue", timeout: 60000, optional: true }
+- tapOn: { text: "Continue", optional: true }
+- extendedWaitUntil: { visible: "Allow", timeout: 15000, optional: true }
+- takeScreenshot: smoke/ios-3-tracking
+- tapOn: { text: "Allow", optional: true }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- tapOn: { point: "50%,67%" }
+- tapOn: { point: "24%,67%" }
+- tapOn: { point: "76%,67%" }
+- takeScreenshot: smoke/ios-4-play
+- extendedWaitUntil: { visible: "never shown", timeout: 9000, optional: true }
+- tapOn: { point: "18%,58%" }
+- extendedWaitUntil: { visible: "never shown", timeout: 9000, optional: true }
+- takeScreenshot: smoke/ios-5-win
+- tapOn: { point: "67%,66%" }
+- extendedWaitUntil: { visible: "never shown", timeout: 9000, optional: true }
+- takeScreenshot: smoke/ios-6-ad

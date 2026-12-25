@@ -110,6 +110,17 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build | tee build-ios.log | grep -E 'error:|warning: .*plugins/ua-ads|BUILD' || (grep -E 'error|fatal' build-ios.log | head -40; exit 1)
       - name: Run on a simulator
         run: bash scripts/smoke-ios.sh
+      - name: Play a level (consent, win, test ad)
+        continue-on-error: true
+        timeout-minutes: 12
+        env: { MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000' }
+        run: |
+          curl -fsSL -o /tmp/maestro.zip https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
+          unzip -q /tmp/maestro.zip -d /tmp
+          (xcrun simctl spawn booted log stream --style compact --predicate 'process == "App"' > smoke/ios-play-log.txt 2>/dev/null &)
+          /tmp/maestro/bin/maestro test tests/ios-play.yaml
+      - name: Print the resolved library versions
+        run: cat ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Print screenshots
         if: always()
         run: python3 -m venv /tmp/py && /tmp/py/bin/pip -q install pillow && /tmp/py/bin/python scripts/print-shots.py

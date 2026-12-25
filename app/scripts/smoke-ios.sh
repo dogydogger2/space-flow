@@ -7,7 +7,9 @@ DEV=$(xcrun simctl list devices available | grep -E 'iPhone 1[67]' | head -1 | g
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
 xcrun simctl launch --console-pty "$DEV" "$ID" > smoke/ios-console.txt 2>&1 &
-sleep 30; xcrun simctl io "$DEV" screenshot smoke/ios-1-start.png
+# A cold simulator can take minutes to open its first app.
+for i in $(seq 60); do grep -q level_start smoke/ios-console.txt && break; sleep 3; done
+sleep 10; xcrun simctl io "$DEV" screenshot smoke/ios-1-start.png
 sleep 15; xcrun simctl io "$DEV" screenshot smoke/ios-2-later.png
 xcrun simctl spawn "$DEV" launchctl list | grep -q "$ID" || {
   echo "APP IS NOT RUNNING"; tail -60 smoke/ios-console.txt
