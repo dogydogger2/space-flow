@@ -45,6 +45,9 @@ jobs:
           profile: pixel_7
           working-directory: app
           script: bash scripts/smoke-android.sh
+      - name: Print screenshots
+        if: always()
+        run: python3 -m venv /tmp/py && /tmp/py/bin/pip -q install pillow && /tmp/py/bin/python scripts/print-shots.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -66,12 +69,37 @@ jobs:
       - run: npm ci
       - name: Release bundle (unsigned)
         run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
+      - name: Sign a copy with a throwaway key
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1); mkdir -p build
+          keytool -genkeypair -keystore build/ci.jks -storepass ci-only -alias ci -keyalg RSA -validity 30 -dname CN=ci
+          $BT/zipalign -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk build/release-test.apk
+          $BT/apksigner sign --ks build/ci.jks --ks-pass pass:ci-only build/release-test.apk
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Run on an emulator
+        timeout-minutes: 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          working-directory: app
+          script: bash scripts/smoke-android.sh build/release-test.apk
+      - name: Print screenshots
+        if: always()
+        run: python3 -m venv /tmp/py && /tmp/py/bin/pip -q install pillow && /tmp/py/bin/python scripts/print-shots.py
       - uses: actions/upload-artifact@v4
         with:
           name: android-release
           path: |
             app/android/app/build/outputs/**/*.apk
             app/android/app/build/outputs/**/*.aab
+            app/smoke/
+            app/build/release-test.apk
 
   ios:
     runs-on: macos-26
@@ -89,6 +117,9 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build | tee build-ios.log | grep -E 'error:|warning: .*plugins/ua-ads|BUILD' || (grep -E 'error|fatal' build-ios.log | head -40; exit 1)
       - name: Run on a simulator
         run: bash scripts/smoke-ios.sh
+      - name: Print screenshots
+        if: always()
+        run: python3 -m venv /tmp/py && /tmp/py/bin/pip -q install pillow && /tmp/py/bin/python scripts/print-shots.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:

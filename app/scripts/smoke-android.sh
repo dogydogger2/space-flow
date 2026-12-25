@@ -1,7 +1,8 @@
 #!/bin/bash
-# Installs the debug app on the running emulator, plays a little, saves screenshots and logs to smoke/.
+# Installs the app on the running emulator, plays a little, saves screenshots and logs to smoke/.
+# Usage: smoke-android.sh [apk]. A release build prints no game logs, so there only a crash or a missing app fails the run.
 set -e
-APK=android/app/build/outputs/apk/debug/app-debug.apk; ID=$(node -p "require('./app.config.json').bundleId")
+APK=${1:-android/app/build/outputs/apk/debug/app-debug.apk}; ID=$(node -p "require('./app.config.json').bundleId")
 mkdir -p smoke; adb install -r "$APK"; adb logcat -c
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
 SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
@@ -13,5 +14,6 @@ for i in 1 2 3 4 5 6 7 8; do tap 24 66; sleep 2; tap 50 66; sleep 2; tap 76 66; 
 sleep 8; shot android-4-end
 adb logcat -d > smoke/android-logcat.txt
 adb shell pidof "$ID" || { echo "APP IS NOT RUNNING"; grep -A30 'FATAL EXCEPTION' smoke/android-logcat.txt | head -60; exit 1; }
-grep -E '\[platform\]|UaAds' smoke/android-logcat.txt | head -60
-grep -q 'level_start' smoke/android-logcat.txt || { echo "Game did not start"; exit 1; }
+grep -E '\[platform\]' smoke/android-logcat.txt | cut -c1-400 | head -80 || true
+grep -iE ' (Ads|GMA|UaAds) ' smoke/android-logcat.txt | cut -c1-240 | tail -30 || true
+[ -n "$1" ] || grep -q 'level_start' smoke/android-logcat.txt || { echo "Game did not start"; exit 1; }
