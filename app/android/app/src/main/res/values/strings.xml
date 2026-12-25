@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- app_name and title_activity_main are generated from app.config.json in build.gradle -->
+<resources>
+    <string name="package_name">com.saucerloop.puzzle</string>
+    <string name="custom_url_scheme">com.saucerloop.puzzle</string>
+</resources>

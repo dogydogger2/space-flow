@@ -1,0 +1,46 @@
+{
+  "//": "The one config file. Everything marked TODO is a test or placeholder value: run `npm run check:release` to list what is still open.",
+  "appName": "Saucer Loop",
+  "storeTitle": "Saucer Loop: Color Puzzle",
+  "bundleId": "com.saucerloop.puzzle",
+  "version": "1.0.0",
+  "build": 1,
+  "publisherName": "TODO_PUBLISHER_NAME",
+  "supportEmail": "TODO_SUPPORT_EMAIL",
+  "urls": {
+    "privacy": "https://dogydogger2.github.io/space-flow/legal/privacy.html",
+    "terms": "https://dogydogger2.github.io/space-flow/legal/terms.html",
+    "support": "https://dogydogger2.github.io/space-flow/legal/support.html",
+    "remoteConfig": "https://dogydogger2.github.io/space-flow/live-config.json"
+  },
+  "ads": {
+    "provider": "admob",
+    "//provider": "admob = Google AdMob alone (works with Google's public test ids today). max = AppLovin MAX with AdMob bidding inside it (needs an approved AppLovin account). Switch with this one word.",
+    "maxSdkKey": "TODO_MAX_SDK_KEY",
+    "ios": {
+      "admobAppId": "ca-app-pub-3940256099942544~1458002511",
+      "admobInterstitial": "ca-app-pub-3940256099942544/4411468910",
+      "admobRewarded": "ca-app-pub-3940256099942544/1712485313",
+      "maxInterstitial": "TODO_MAX_IOS_INTERSTITIAL",
+      "maxRewarded": "TODO_MAX_IOS_REWARDED"
+    },
+    "android": {
+      "admobAppId": "ca-app-pub-3940256099942544~3347511713",
+      "admobInterstitial": "ca-app-pub-3940256099942544/1033173712",
+      "admobRewarded": "ca-app-pub-3940256099942544/5224354917",
+      "maxInterstitial": "TODO_MAX_ANDROID_INTERSTITIAL",
+      "maxRewarded": "TODO_MAX_ANDROID_REWARDED"
+    }
+  },
+  "attribution": {
+    "appsflyerDevKey": "TODO_APPSFLYER_DEV_KEY",
+    "appleAppId": "TODO_APPLE_APP_ID"
+  },
+  "products": {
+    "pouch": "coins_pouch",
+    "sack": "coins_sack",
+    "chest": "coins_chest",
+    "starter": "starter_pack",
+    "noads": "no_ads"
+  }
+}

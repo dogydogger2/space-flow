@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>%APP_NAME%</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0B0E24; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  body { font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; touch-action: none; }
+%CSS%
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Space-themed color puzzle game"></canvas>
+<div id="safe" style="position:fixed;visibility:hidden;padding:var(--safe-area-inset-top,env(safe-area-inset-top,0px)) 0 var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))"></div>
+<div id="mn" hidden role="dialog" aria-modal="true"><div class="card" id="mnCard"></div></div>
+<script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "ua-ads",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interstitial and rewarded ads for Capacitor: AppLovin MAX (with AdMob bidding) or AdMob alone, with consent handled first.",
+  "main": "index.js",
+  "files": ["android", "ios", "Package.swift"],
+  "capacitor": { "ios": { "src": "ios" }, "android": { "src": "android" } }
+}

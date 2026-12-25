@@ -1,0 +1,81 @@
+# Builds the store app. Runs on pushes to store-app, or by hand (Actions tab > App build > Run workflow).
+# iOS builds here are for the simulator and unsigned; docs/RELEASE.md explains the signed App Store build.
+name: App build
+on:
+  workflow_dispatch:
+  push:
+    branches: [store-app]
+    paths: ['app/**', '.github/workflows/app.yml']
+concurrency: { group: app-build, cancel-in-progress: true }
+permissions: { contents: read }
+defaults: { run: { working-directory: app } }
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - name: Debug build (test ads, logs on)
+        run: DEBUG=1 npm run sync && cd android && ./gradlew assembleDebug --no-daemon
+      - name: Run on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          working-directory: app
+          script: bash scripts/smoke-android.sh
+      - name: Release bundle
+        run: npm run sync && cd android && ./gradlew bundleRelease assembleRelease --no-daemon
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: |
+            app/android/app/build/outputs/**/*.apk
+            app/android/app/build/outputs/**/*.aab
+            app/smoke/
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: DEBUG=1 npm run sync
+      - name: Simulator build
+        run: |
+          xcodebuild -version
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build | tee build-ios.log | grep -E 'error:|warning: .*plugins/ua-ads|BUILD' || (grep -E 'error|fatal' build-ios.log | head -40; exit 1)
+      - name: Run on a simulator
+        run: bash scripts/smoke-ios.sh
+      - name: Device build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios-device CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: |
+            app/smoke/
+            app/build-ios.log

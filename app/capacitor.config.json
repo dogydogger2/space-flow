@@ -1,0 +1,32 @@
+{
+  "appId": "com.saucerloop.puzzle",
+  "appName": "Saucer Loop",
+  "webDir": "www",
+  "backgroundColor": "#0B0E24",
+  "zoomEnabled": false,
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#0B0E24",
+      "showSpinner": false
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK",
+      "hidden": false
+    },
+    "NativePurchases": {
+      "autoFinishTransactions": false
+    }
+  }
+}
